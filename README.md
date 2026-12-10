@@ -1,6 +1,11 @@
 # Fox Hunt / f35scan
 
-![Fox Hunt Banner](https://foxhunt.engeltech.us/og-image.png)
+<p align="center">
+  <a href="https://foxhunt.engeltech.us">
+    <img src="https://foxhunt.engeltech.us/og-image.png" alt="Fox Hunt - WordPress Malware Scanner" width="600">
+  </a>
+</p>
+
 
 **An external scanner for when you don't have access to the server.** It
 checks WordPress sites from the outside for the AnonymousFox **"F35 Manager"**
