@@ -81,6 +81,7 @@ IOC_PATHS = {
     "wp-content/mu-plugins/content-tools.php": "rogue mu-plugin",
 }
 ATTACKER_LOGINS = {"wpenginebot", "wphiddenbot", "whoadminknows"}
+AUTHOR_IDS = 12  # user IDs checked through /?author=N
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -135,7 +136,8 @@ class Http:
             finally:
                 e.close()
             loc = e.headers.get("Location") if e.headers else None
-            return Response(url, e.code, body, location=urllib.parse.urljoin(url, loc) if loc else None)
+            final = getattr(e, "url", None) or url  # where we ended up after same-host redirects
+            return Response(final, e.code, body, location=urllib.parse.urljoin(final, loc) if loc else None)
         except Exception as e:  # DNS, TLS, timeout, reset
             return Response(url, 0, b"", f"{type(e).__name__}: {e}")
 
@@ -540,12 +542,25 @@ class Scanner:
             )
             if bad:
                 self._add(
-                    "suspicious",
+                    "malware",
                     "attacker_user",
                     r.url,
                     f"known attacker admin login(s) listed: {', '.join(bad)}",
                 )
             break
+
+        # Author archives reveal logins even when the REST list is empty:
+        # /?author=4 -> /author/wpenginebot/.
+        def author(n):
+            r = self._get(urllib.parse.urljoin(base, f"?author={n}"))
+            if not r or not r.status:
+                return
+            target = r.location or r.url
+            m = re.search(r"/author/([^/?#]+)", target or "")
+            if m and m.group(1).lower() in ATTACKER_LOGINS:
+                self._add("malware", "attacker_user", target,
+                          f"known attacker login '{m.group(1)}' exists (user #{n}, via author archive)")
+        self._parallel(author, range(1, AUTHOR_IDS + 1))
 
     def _check_reputation(self, host: str) -> None:
         self._log(1, "phase: reputation lookups")
@@ -559,6 +574,30 @@ class Scanner:
         self._log(1, "phase: search-spam checks (homepage, robots.txt, pki-validation; visitor vs Googlebot)")
         own = urllib.parse.urlsplit(base).hostname or host
         home = getattr(self, "_home", None)
+
+        # 0. Broken WordPress: the kit replaces wp-config.php and empties the
+        # active plugins, leaving a blank homepage or the setup screen.
+        if home:
+            dest = (home.location or home.url or "").lower()
+            if "/wp-admin/setup-config.php" in dest or "/wp-admin/install.php" in dest:
+                self._add("suspicious", "broken_wp", base,
+                          "homepage redirects to the WordPress setup screen: wp-config.php is missing or replaced")
+            elif home.status == 200 and not home.body.strip():
+                self._add("suspicious", "broken_wp", base, "homepage answers 200 with an empty page")
+
+        # 0b. The kit's doorway generator scripts, asked directly.
+        def generator(name):
+            url = urllib.parse.urljoin(base, f"{name}?sitemap1.xml")
+            r = self._get(url, fp.CLOAK_UA)
+            if r and r.status == 200 and urllib.parse.urlsplit(r.url).path.endswith(name):
+                locs = spam.doorway_locs(r.body, own)
+                if len(locs) >= 5:
+                    self._generators.add("/" + name)
+                    self._add("spam", "doorway", url,
+                              f"doorway generator at /{name}: sitemap lists {len(locs)} generated pages "
+                              f"(e.g. {locs[0][:120]})")
+        self._generators: set[str] = set()
+        self._parallel(generator, spam.GENERATOR_SCRIPTS)
 
         # 1. Homepage: visitor vs Googlebot.
         bot = self._get(base, fp.CLOAK_UA)
@@ -603,6 +642,9 @@ class Scanner:
         # 4. robots.txt: visitor vs Googlebot, and foreign sitemaps.
         rurl = urllib.parse.urljoin(base, "robots.txt")
         rb, rg = self._get(rurl), self._get(rurl, fp.CLOAK_UA)
+        if rb and rb.status == 200 and spam.looks_like_html(rb.body):
+            self._log(1, "robots.txt is an HTML page (the site's catch-all), not a robots file; skipped")
+            rb = rg = None
         if rb and rg and rb.status == 200 and rg.status == 200:
             if rb.body.strip() != rg.body.strip():
                 terms = spam.spam_terms(rg.body)
@@ -616,8 +658,8 @@ class Scanner:
                     self._add("suspicious", "cloaking", rurl, "robots.txt differs for Googlebot")
             else:
                 foreign = spam.robots_sitemap_hosts(rb.body, own)
-                if foreign:
-                    self._add("suspicious", "robots_sitemap", rurl,
+                if foreign:  # usually a sister or renamed domain: shown, not counted
+                    self._add("info", "robots_sitemap", rurl,
                               f"robots.txt lists sitemaps on other sites: {', '.join(sorted(foreign))}")
         if rb and rb.status == 200:
             self._check_doorway_sitemaps(rurl, rb.body, own)
@@ -625,6 +667,12 @@ class Scanner:
         # 5. The doorway folder seen in this intrusion.
         purl = urllib.parse.urljoin(base, ".well-known/pki-validation/")
         pg = self._get(purl, fp.CLOAK_UA)
+        if pg and pg.status == 200 and urllib.parse.urlsplit(pg.url).path != urllib.parse.urlsplit(purl).path:
+            self._log(1, f"pki-validation redirects to {pg.url}; not a doorway folder, skipped")
+            pg = None
+        if pg and home and pg.status == 200 and _similar(pg.body, home.body):
+            self._log(1, "pki-validation serves the homepage (catch-all); skipped")
+            pg = None
         if pg and pg.status == 200:
             terms = spam.spam_terms(pg.body)
             hosts = spam.external_hosts(pg.body, own)
@@ -650,11 +698,18 @@ class Scanner:
             locs = spam.doorway_locs(r.body, own)
             if len(locs) >= 5:
                 script = urllib.parse.urlsplit(locs[0]).path or "/"
+                if script in getattr(self, "_generators", set()):
+                    self._log(1, f"robots.txt advertises {script}, already confirmed above")
+                    return
                 self._add("spam", "doorway", sm,
                           f"doorway generator at {script}: sitemap lists {len(locs)} generated pages "
                           f"(e.g. {locs[0][:120]}); advertised in robots.txt")
                 return
-        if len(qs) >= 3:
+        if spam.doorway_robots_template(qs):
+            self._add("spam", "doorway", rurl,
+                      f"robots.txt matches the doorway kit's template: {len(qs)} query-string sitemaps "
+                      f"incl. {next((u for u in qs if '.php?' in u), qs[0])} (generator not answering)")
+        elif len(qs) >= 3:
             self._add("suspicious", "doorway", rurl,
                       f"robots.txt lists {len(qs)} query-string sitemaps (e.g. {qs[0]}); "
                       "a doorway-generator pattern, but none could be confirmed")
@@ -690,7 +745,9 @@ class Scanner:
 
 def _present(r: Response, canary: Response | None) -> bool:
     """Does the path exist, judged against a made-up path in the same folder?"""
-    if not r.status or r.status in (404, 410):
+    # Only 200 (served) and 500 (crashes when run directly) show a file exists.
+    # 403/401/429/503 come from firewalls and rate limits, so they prove nothing.
+    if r.status not in (200, 500):
         return False
     if canary is None or not canary.status:
         return r.status == 200

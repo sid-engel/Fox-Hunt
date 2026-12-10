@@ -129,8 +129,11 @@ _SLUG = re.compile(r"/wp-content/(plugins|themes)/([a-z0-9_.-]+)/", re.I)
 
 
 def _looks_random(slug: str) -> bool:
+    """10 letters, then '-': like the kit's fxmbsfporj-* / ktttpuyapb-*. A run of
+    5+ consonants is what real names (cmsmasters, duplicator) don't have."""
     head = slug.split("-")[0].lower()
-    return len(head) == 10 and head.isalpha() and sum(c in "aeiou" for c in head) <= 2
+    return (len(head) == 10 and head.isalpha() and sum(c in "aeiou" for c in head) <= 2
+            and re.search(r"[^aeiou]{5,}", head) is not None)
 
 
 def odd_slugs(body: bytes) -> list[str]:
@@ -185,3 +188,23 @@ def doorway_locs(body: bytes, own: str) -> list[str]:
         ):
             out.append(loc)
     return out
+
+
+def looks_like_html(body: bytes) -> bool:
+    head = body[:512].lstrip().lower()
+    return head.startswith((b"<!doctype", b"<html")) or b"<head" in head
+
+
+# The kit's spam robots.txt: "?sitemapindex.xml", numbered "?sitemapNNN.xml",
+# and one "<script>.php?sitemapNNN.xml" (goods.php, buy.php, ...).
+_TPL_INDEX = re.compile(r"/\?sitemapindex\.xml$", re.I)
+_TPL_SCRIPT = re.compile(r"/[\w-]+\.php\?sitemap\d+\.xml$", re.I)
+
+
+def doorway_robots_template(qs_sitemaps: list[str]) -> bool:
+    return len(qs_sitemaps) >= 3 and (
+        any(_TPL_INDEX.search(u) for u in qs_sitemaps) or any(_TPL_SCRIPT.search(u) for u in qs_sitemaps))
+
+
+# Generator scripts seen behind that template.
+GENERATOR_SCRIPTS = ("goods.php", "buy.php")

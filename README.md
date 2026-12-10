@@ -103,10 +103,12 @@ miss it. Each domain gets four checks:
    finds. The kit drops empty `index.html` files to block this, so a miss
    here proves nothing.
 4. **Related indicators**: other files this kit drops (rogue mu-plugins,
-   root droppers) and known attacker admin logins in `/wp-json/wp/v2/users`.
-   A path counts as present when it answers differently from a made-up path
-   in the same folder, so a mu-plugin that crashes with 500 where missing
-   files give 404 counts. Contents are then checked: a file serving PHP source
+   root droppers) and known attacker admin logins, read from
+   `/wp-json/wp/v2/users` and from author archives (`/?author=1` to `12`,
+   which reveal logins even when the user list is hidden). A path counts as
+   present only when it answers 200 or 500 where a made-up path in the same
+   folder doesn't; 403, 429 and 503 come from firewalls and rate limits, so
+   they're ignored. Contents are then checked: a file serving PHP source
    (`wp-slgnup.gz`, gzipped) or the `pwdyt` backdoor login (`wp-log1n.php`)
    proves malware is present.
 
@@ -124,11 +126,20 @@ files. Pass the panel URL as a target to confirm it directly.
      answering 403 to the fake Googlebot is logged as inconclusive, not flagged;
    * homepage fetched with a Google `Referer`: an off-site redirect that direct
      visitors don't get = search-traffic hijack;
-   * `robots.txt` advertising query-string sitemaps (`/?sitemap74.xml`,
-     `goods.php?sitemap681.xml`); one is fetched, and a list of generated pages
-     (`goods.php?airport-eat-detail-V001028235.shtm`) confirms a doorway generator;
+   * the kit's doorway generator: `robots.txt` matching its template
+     (`?sitemapindex.xml`, numbered `?sitemapNNN.xml`, and a
+     `goods.php`/`buy.php?sitemapNNN.xml`), and those scripts asked directly. A
+     sitemap of generated pages (`goods.php?airport-eat-detail-V001028235.shtm`)
+     confirms it; the template alone already counts as spam;
+   * broken WordPress, which the kit leaves behind: a homepage that redirects
+     to `wp-admin/setup-config.php` (replaced `wp-config.php`) or comes back blank;
    * spam links inside inline-hidden blocks, random-looking or kit plugin
-     folders in the page source, and `/.well-known/pki-validation/` doorways.
+     folders in the page source, and `/.well-known/pki-validation/` doorways
+     (ignored when it just redirects to or repeats the homepage).
+
+   Sitemaps on other domains are shown as *info* only: in testing they were
+   almost always sister or renamed sites. A `robots.txt` that's really an HTML
+   page is skipped.
 
    Spam terms that are merely visible on a homepage are logged, not reported:
    they can be legitimate content.

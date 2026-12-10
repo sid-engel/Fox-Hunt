@@ -183,8 +183,13 @@ class ScanTests(unittest.TestCase):
 
     def test_500_everywhere_is_not_presence(self):
         site = FakeSite({"/": (200, HOME)})
-        site.srv.RequestHandlerClass.do_GET = lambda h: (
-            h.send_response(200 if h.path == "/" else 500), h.send_header("Content-Length", "0"), h.end_headers())
+        def all_500(h):
+            body = HOME if h.path == "/" else b""
+            h.send_response(200 if h.path == "/" else 500)
+            h.send_header("Content-Length", str(len(body)))
+            h.end_headers()
+            h.wfile.write(body)
+        site.srv.RequestHandlerClass.do_GET = all_500
         try:
             r = scanner().scan(site.host)
         finally:
@@ -388,6 +393,80 @@ class EnvTests(unittest.TestCase):
             os.unlink(fh.name)
             for k in ("F35SCAN_T1", "F35SCAN_T2", "F35SCAN_T4"):
                 os.environ.pop(k, None)
+
+
+class BatchFindingsTests(unittest.TestCase):
+    """Regressions from the first 499-domain batch (false alarms and a miss)."""
+
+    def scan(self, routes, **kw):
+        site = FakeSite(routes)
+        self._host = site.host
+        try:
+            return Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, **kw).scan(site.host)
+        finally:
+            site.close()
+
+    def test_rate_limit_and_firewall_codes_are_not_presence(self):
+        r = self.scan({"/": (200, HOME), "/wp-log1n.php": (503, b""), "/wp-slgnup.gz": (429, b""),
+                       "/wp-content/uploads/.s.php": (403, b"")})
+        self.assertEqual(r.verdict, "clean", r.findings)
+
+    def test_pki_redirect_to_homepage_ignored(self):
+        busy_home = HOME + b"".join(b'<a href="https://site%d.example/">x</a>' % i for i in range(9))
+        r = self.scan({"/": (200, busy_home), "/.well-known/pki-validation/": (301, b"", {"Location": "/"})},
+                      iocs=False)
+        self.assertEqual(r.verdict, "clean", r.findings)
+
+    def test_html_robots_ignored(self):
+        r = self.scan({"/": (200, HOME), "/robots.txt": bot_aware((200, b"<!DOCTYPE html><a>1</a>"),
+                                                                  (200, b"<!DOCTYPE html><a>2</a>"))}, iocs=False)
+        self.assertEqual(r.verdict, "clean", r.findings)
+
+    def test_foreign_sitemap_is_info_only(self):
+        r = self.scan({"/": (200, HOME), "/robots.txt": (200, b"Sitemap: https://sister-site.example/s.xml")},
+                      iocs=False)
+        self.assertEqual(r.verdict, "clean")
+        self.assertEqual([f.severity for f in r.findings], ["info"])
+
+    def test_doorway_template_without_working_generator(self):
+        # djmadvisors.com: template present, buy.php answers 200 empty, site setup screen.
+        robots = (b"User-agent: *\nAllow: /\n\nSitemap: http://H/?sitemapindex.xml\n"
+                  b"Sitemap: http://H/?sitemap727.xml\nSitemap: http://H/buy.php?sitemap539.xml")
+        routes = {"/": (302, b"", {"Location": "/wp-admin/setup-config.php"}),
+                  "/wp-admin/setup-config.php": (200, b"<html>setup</html>"),
+                  "/buy.php?sitemap539.xml": (200, b"")}
+        site = FakeSite(routes)
+        routes["/robots.txt"] = (200, robots.replace(b"H", site.host.encode()))
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "compromised", r.findings)
+        kinds = {(f.severity, f.kind) for f in r.findings}
+        self.assertIn(("spam", "doorway"), kinds)
+        self.assertIn(("suspicious", "broken_wp"), kinds)
+
+    def test_generator_probed_directly(self):
+        sm = b"<urlset>" + b"".join(b"<url><loc>http://H/goods.php?x-detail-%d.shtm</loc></url>" % i
+                                    for i in range(6)) + b"</urlset>"
+        routes = {"/": (200, HOME)}
+        site = FakeSite(routes)
+        routes["/goods.php?sitemap1.xml"] = (200, sm.replace(b"H", site.host.encode()))
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "compromised", r.findings)
+
+    def test_author_archive_reveals_attacker_login(self):
+        r = self.scan({"/": (200, HOME), "/?author=4": (301, b"", {"Location": "/author/wpenginebot/"}),
+                       "/author/wpenginebot/": (200, HOME)}, spam_checks=False)
+        self.assertEqual(r.verdict, "compromised", r.findings)
+        self.assertIn("wpenginebot", r.findings[0].detail)
+
+    def test_real_plugin_with_consonant_start_not_random(self):
+        self.assertEqual(spam.odd_slugs(b"/wp-content/plugins/cmsmasters-mega-menu/x.js"), [])
+        self.assertEqual(spam.odd_slugs(b"/wp-content/plugins/fxmbsfporj-sync/x.js"), ["plugins/fxmbsfporj-sync"])
 
 
 class ReputationTests(unittest.TestCase):
