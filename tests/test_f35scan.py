@@ -8,11 +8,14 @@ import io
 import json
 import threading
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from f35scan import fingerprints as fp
 from f35scan.cli import main
+from f35scan import spam
+from f35scan.reputation import Reputation
 from f35scan.scanner import Http, Scanner, normalise_target
 
 PANEL = (
@@ -62,12 +65,16 @@ def make_handler(routes, soft404=False):
         def do_GET(self):
             ua = self.headers.get("User-Agent", "")
             hit = routes.get(self.path)
+            if callable(hit):
+                hit = hit(self.headers)
             if hit and hit[1] in (PANEL, LOCKED) and "Googlebot" in ua:
                 hit = (404, b"")  # the shell's search-engine cloaking
             if hit is None:
                 hit = (200, HOME) if soft404 else (404, b"<h1>Not Found</h1>")
-            code, body = hit
+            code, body, extra = (hit + ({},))[:3]
             self.send_response(code)
+            for k, v in extra.items():
+                self.send_header(k, v)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -233,12 +240,200 @@ class ScanTests(unittest.TestCase):
         buf = io.StringIO()
         try:
             with redirect_stdout(buf):
-                code = main([site.host, "--http-only", "--json", "-", "--no-color"])
+                with mock.patch("f35scan.cli._build_reputation", return_value=None):
+                    code = main([site.host, "-o", "-"])
         finally:
             site.close()
         self.assertEqual(code, 3)
         data = json.loads(buf.getvalue())
         self.assertEqual(data[0]["verdict"], "infected")
+
+
+
+def bot_aware(visitor, googlebot):
+    return lambda h: googlebot if "Googlebot" in h.get("User-Agent", "") else visitor
+
+
+SPAM_PAGE = (b"<html><title>Cheap Viagra Online</title><body>buy viagra cialis "
+             b'<a href="https://pills-shop.example/">x</a><a href="https://casino-win.example/">y</a></body></html>')
+
+
+class SpamTests(unittest.TestCase):
+    def test_cloaked_homepage_is_compromised(self):
+        site = FakeSite({"/": bot_aware((200, HOME), (200, SPAM_PAGE))})
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "compromised", r.findings)
+        f = [f for f in r.findings if f.kind == "cloaking"][0]
+        self.assertEqual(f.severity, "spam")
+        self.assertIn("viagra", f.detail)
+
+    def test_google_referrer_redirect(self):
+        def home(h):
+            if "google.com" in h.get("Referer", ""):
+                return (302, b"", {"Location": "https://spam-landing.example/x"})
+            return (200, HOME)
+        site = FakeSite({"/": home})
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual([f.kind for f in r.findings], ["search_redirect"])
+        self.assertEqual(r.verdict, "compromised")
+
+    def test_firewall_blocking_fake_googlebot_is_not_cloaking(self):
+        site = FakeSite({"/": bot_aware((200, HOME), (403, b"denied")),
+                         "/robots.txt": bot_aware((200, b"User-agent: *"), (403, b"denied"))})
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "clean", r.findings)
+
+    def test_robots_cloaking_with_foreign_sitemaps(self):
+        site = FakeSite({"/": (200, HOME), "/robots.txt": bot_aware(
+            (200, b"User-agent: *\nDisallow: /wp-admin/"),
+            (200, b"User-agent: *\nSitemap: https://doorways.example/sitemap1.xml"))})
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False).scan(site.host)
+        finally:
+            site.close()
+        f = [f for f in r.findings if f.url.endswith("robots.txt")][0]
+        self.assertEqual(f.severity, "spam")
+        self.assertIn("doorways.example", f.detail)
+
+    def test_doorway_generator_from_robots(self):
+        robots = (b"User-agent: *\nAllow: /\n\nSitemap: http://HOST/?sitemap74.xml\n"
+                  b"Sitemap: http://HOST/goods.php?sitemap681.xml\n")
+        sitemap = b"<urlset>" + b"".join(
+            b"<url><loc>http://HOST/goods.php?item-detail-X00%d.shtm</loc></url>" % i for i in range(8)) + b"</urlset>"
+        routes = {"/": (200, HOME)}
+        site = FakeSite(routes)
+        routes["/robots.txt"] = (200, robots.replace(b"HOST", site.host.encode()))
+        routes["/goods.php?sitemap681.xml"] = (200, sitemap.replace(b"HOST", site.host.encode()))
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "compromised", r.findings)
+        f = r.findings[0]
+        self.assertEqual((f.severity, f.kind), ("spam", "doorway"))
+        self.assertIn("/goods.php", f.detail)
+
+    def test_normal_wordpress_robots_not_doorway(self):
+        robots = b"User-agent: *\nDisallow: /wp-admin/\nSitemap: https://site.test/wp-sitemap.xml\n" \
+                 b"Sitemap: https://site.test/sitemap_index.xml\n"
+        self.assertEqual(spam.robots_doorway_sitemaps(robots, "site.test"), [])
+
+    def test_hidden_links_and_odd_plugins(self):
+        body = (b"<html><title>Shop</title><link href='/wp-content/plugins/fxmbsfporj-helper/a.css'>"
+                b"<div style=\"display:none\"><a href='https://a.example/'>a</a><a href='https://b.example/'>b</a>"
+                b"<a href='https://c.example/'>casino</a></div></html>")
+        site = FakeSite({"/": (200, body)})
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False).scan(site.host)
+        finally:
+            site.close()
+        kinds = {f.kind: f.severity for f in r.findings}
+        self.assertEqual(kinds["hidden_links"], "spam")
+        self.assertEqual(kinds["odd_plugin"], "suspicious")
+
+    def test_normal_hidden_social_menu_is_fine(self):
+        body = (b"<html><div style='display:none'><a href='https://facebook.com/x'>f</a>"
+                b"<a href='https://www.linkedin.com/x'>l</a><a href='https://instagram.com/x'>i</a></div></html>")
+        self.assertEqual(spam.hidden_links(body, "site.test"), (set(), set()))
+
+    def test_real_plugin_slugs_not_flagged(self):
+        body = b"/wp-content/plugins/contact-form-7/x.js /wp-content/plugins/duplicator-pro/a /wp-content/themes/thegem/s.css"
+        self.assertEqual(spam.odd_slugs(body), [])
+
+
+class CliTests(unittest.TestCase):
+    def test_output_extension_required(self):
+        import contextlib
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main(["x.test", "-o", "results.txt"]), 64)
+        self.assertIn(".json or .csv", err.getvalue())
+
+    def test_csv_output(self):
+        import csv, os, tempfile
+        site = FakeSite(INFECTED_ROUTES)
+        path = os.path.join(tempfile.mkdtemp(), "r.csv")
+        try:
+            with redirect_stdout(io.StringIO()), mock.patch("f35scan.cli._build_reputation", return_value=None):
+                main([site.host, "-o", path])
+        finally:
+            site.close()
+        rows = list(csv.DictReader(open(path)))
+        self.assertTrue(rows and all(r["verdict"] == "infected" for r in rows))
+
+
+class EnvTests(unittest.TestCase):
+    def test_load_env(self):
+        import os, tempfile
+        from f35scan.cli import load_env
+        with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False) as fh:
+            fh.write('# comment\nF35SCAN_T1=abc\nexport F35SCAN_T2="q x"\nF35SCAN_T3=\nF35SCAN_T4=file\n')
+        os.environ["F35SCAN_T4"] = "shell"
+        try:
+            load_env(fh.name)
+            self.assertEqual(os.environ["F35SCAN_T1"], "abc")
+            self.assertEqual(os.environ["F35SCAN_T2"], "q x")
+            self.assertNotIn("F35SCAN_T3", os.environ)          # blank = unset
+            self.assertEqual(os.environ["F35SCAN_T4"], "shell")  # shell wins
+        finally:
+            os.unlink(fh.name)
+            for k in ("F35SCAN_T1", "F35SCAN_T2", "F35SCAN_T4"):
+                os.environ.pop(k, None)
+
+
+class ReputationTests(unittest.TestCase):
+    def fake_fetch(self, calls):
+        def fetch(method, url, headers=None, body=None):
+            calls.append((method, url, body))
+            if "urlscan.io" in url:
+                return 200, {"has_more": False, "results": [
+                    {"page": {"domain": "www.victim.test", "url": "https://www.victim.test/a/b/c/m.php",
+                              "title": "victim.test - F35 Manager"}, "task": {"time": "2026-11-30T10:00:00Z"},
+                     "sort": [1]}]}
+            if "safebrowsing" in url:
+                return 200, {"matches": [{"threatType": "MALWARE", "threat": {"url": "http://listed.test/"}}]}
+            if "virustotal" in url:
+                mal = 7 if "listed.test" in url else 0
+                return 200, {"data": {"attributes": {"last_analysis_stats": {"malicious": mal, "suspicious": 1}}}}
+            return 404, None
+        return fetch
+
+    def test_providers(self):
+        calls = []
+        rep = Reputation(urlscan=True, gsb_key="k", vt_key="k", vt_per_minute=6000, fetch=self.fake_fetch(calls))
+        rep.prepare(["victim.test", "listed.test", "clean.test"])
+        # urlscan sweep sends no target domains
+        us = [c for c in calls if "urlscan" in c[1]]
+        self.assertTrue(us and all("victim" not in c[1] and "listed" not in c[1] for c in us))
+        v = rep.findings_for("victim.test")
+        self.assertEqual(v[0].kind, "urlscan_f35")
+        self.assertEqual(v[0].recheck, ["https://www.victim.test/a/b/c/m.php"])
+        kinds = {f.kind: f.severity for f in rep.findings_for("listed.test")}
+        self.assertEqual(kinds, {"safebrowsing": "malware", "virustotal": "suspicious"})
+        self.assertEqual([f.severity for f in rep.findings_for("clean.test")], ["info"])
+
+    def test_urlscan_hit_is_rechecked_live(self):
+        site = FakeSite({"/": (200, HOME), "/x/y/z/m.php": (200, PANEL)})
+        shell = f"http://{site.host}/x/y/z/m.php"
+        rep = Reputation(urlscan=True, fetch=lambda *a, **k: (200, {"has_more": False, "results": [
+            {"page": {"domain": "127.0.0.1", "url": shell, "title": "F35"}, "task": {"time": "2026-12-01"}}]}))
+        rep.prepare(["127.0.0.1"])
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), probe=False, crawl=False, iocs=False,
+                        spam_checks=False, reputation=rep).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "infected")
+        self.assertIn("f35_panel", [f.kind for f in r.findings])
 
 
 if __name__ == "__main__":

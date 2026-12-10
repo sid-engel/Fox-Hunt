@@ -1,43 +1,85 @@
 # Fox Hunt / f35scan
 
-Scans domains for the AnonymousFox **"F35 Manager"** PHP web shell: a file
-manager and attack panel that intruders drop into compromised WordPress sites.
-Uses only HTTP GETs. Never POSTs, never logs in, never clicks panel actions.
-Python 3.10+, standard library only.
+**An external scanner for when you don't have access to the server.** It
+checks WordPress sites from the outside for the AnonymousFox **"F35 Manager"**
+PHP web shell (a file manager and attack panel intruders drop into hacked
+sites) and for the rest of the hack that comes with it: dropped malware,
+rogue plugins, and search-spam doorways.
+
+Sends only GET requests to the sites it scans. Never POSTs, never logs in,
+never clicks panel actions. Python 3.10+, standard library only.
 
 > Scan only domains you own or are authorized to assess.
+
+### External scanning has limits
+
+Working from outside, the scanner only sees what a site serves over HTTP.
+The panel lives under random folder names (e.g. `/wp-content/abcdefg/hijklmn/opqrstu/m.php`)
+that differ on every site, so it can usually only be *confirmed* when you
+already know its URL. Otherwise the scanner proves the site is hacked from the
+evidence around it, and can miss an infection that leaves no public trace.
+Treat a clean result as "nothing visible from outside", not as proof.
+
+**If you have file access to the server, use a file scanner instead.** It
+reads every file, so it is far more reliable. We recommend
+[PHP Malware Finder](https://github.com/jvoisin/php-malware-finder), which
+scans the whole site with YARA rules and catches packed or scrambled PHP like
+this shell. Use f35scan for sites you can't log into, or to triage many
+domains quickly.
 
 ## Usage
 
 ```sh
 python3 -m f35scan example.com
-python3 -m f35scan -f domains.txt --json results.json --csv results.csv
+python3 -m f35scan -f domains.txt -o results.csv        # or results.json
 python3 -m f35scan "https://example.com/wp-content/abcdefg/hijklmn/opqrstu/m.php"
 cat domains.txt | python3 -m f35scan -f - -q
-pip install . && f35scan example.com          # optional install
+pip install . && f35scan example.com                    # optional install
 ```
+
+| Option | Does |
+|---|---|
+| `-f FILE` | read targets from a file, one per line (`-` for stdin) |
+| `-o FILE` | save results; `.json` or `.csv` by extension (`-` for JSON on stdout) |
+| `-w N` | domains scanned at once (default 4) |
+| `-q` | only print domains with findings |
+| `-v` / `-vv` | show each step live / also every request (to stderr; `2> scan.log` keeps it) |
+
+Every check always runs. Certificates aren't verified (hacked sites often have
+broken TLS, and the scanner sends nothing secret). Colour turns off when output
+isn't a terminal or `NO_COLOR` is set.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | clean: nothing found |
 | 1 | suspicious: one weak indicator |
-| 2 | compromised: this kit's malware proven by content, or 2+ kit files present, but the F35 panel not found |
+| 2 | compromised: site proven hacked (kit malware, search spam, or a Safe Browsing listing), or 2+ red flags, but the F35 panel not found |
 | 3 | infected: F35 panel confirmed |
-| 64 | no targets |
+| 64 | bad usage |
 
-Watch it work: `-v` prints each step live to stderr (phases, open listings,
-findings the moment they're found, why a partial match wasn't confirmed);
-`-vv` adds every request with status, size and timing. Lines are timestamped
-and tagged with the target, so parallel scans stay readable.
+## API keys (optional)
+
+Third-party lookups switch on when their key is set. To add keys:
 
 ```sh
-python3 -m f35scan example.com -vv
-python3 -m f35scan -f domains.txt -v 2> scan.log   # keep the live log
+cp .env.example .env
+chmod 600 .env
+$EDITOR .env
 ```
 
-Useful flags: `--insecure` (compromised sites often have broken TLS),
-`--no-crawl` / `--no-probe` / `--no-iocs`, `--max-requests`, `-w` (domains in
-parallel), `-t` (requests in parallel per domain).
+`.env` is git-ignored, so keys never get committed. Put keys only in `.env`,
+never in `.env.example`, which is tracked. The scanner reads `.env` from the
+current folder, then from the project folder. Variables already set in your
+shell take precedence.
+
+| Variable | Effect |
+|---|---|
+| `F35SCAN_URLSCAN_KEY` | optional; urlscan runs without it, a key raises limits |
+| `F35SCAN_GSB_KEY` | turns on Google Safe Browsing (**sends your target URLs to Google**) |
+| `F35SCAN_VT_KEY` | turns on VirusTotal (**sends your target domains to VirusTotal**) |
+| `F35SCAN_VT_RATE` | VirusTotal lookups per minute (default 4, the free tier) |
+
+Every run starts by printing which lookups are active and what they send.
 
 ## How it detects the shell
 
@@ -66,6 +108,33 @@ differ on every site, so a scan of the bare domain usually can't reach it. When
 the kit's other files are proven present, the verdict is *compromised*: the
 site is infected by this kit, and the panel has to be found in the server's
 files. Pass the panel URL as a target to confirm it directly.
+
+5. **Search spam** (~7 requests). The kit's
+   payoff is SEO spam, which has to be public to work, so this catches hacked
+   sites even when every file has been renamed:
+   * homepage and `robots.txt` fetched as a visitor and as Googlebot; spam
+     terms or extra off-site links only Googlebot gets = cloaking. A firewall
+     answering 403 to the fake Googlebot is logged as inconclusive, not flagged;
+   * homepage fetched with a Google `Referer`: an off-site redirect that direct
+     visitors don't get = search-traffic hijack;
+   * `robots.txt` advertising query-string sitemaps (`/?sitemap74.xml`,
+     `goods.php?sitemap681.xml`); one is fetched, and a list of generated pages
+     (`goods.php?airport-eat-detail-V001028235.shtm`) confirms a doorway generator;
+   * spam links inside inline-hidden blocks, random-looking or kit plugin
+     folders in the page source, and `/.well-known/pki-validation/` doorways.
+
+   Spam terms that are merely visible on a homepage are logged, not reported:
+   they can be legitimate content.
+
+6. **Reputation lookups**:
+
+   | Service | Runs when | Sends | Effect |
+   |---|---|---|---|
+   | urlscan.io | always | **nothing about your targets**: one global search for pages titled "F35 Manager", matched locally | a recorded panel URL is re-fetched live; still there = INFECTED |
+   | Google Safe Browsing | `F35SCAN_GSB_KEY` set | every target's homepage URL, one batched call | listed = compromised |
+   | VirusTotal | `F35SCAN_VT_KEY` set | every target domain | 3+ engines = suspicious; fewer = info only |
+
+   These call the providers' APIs only, never your targets.
 
 A response counts as the shell when it carries the page title
 `<host> - F35 Manager`, or two of: the `Uname/User/Php/Hdd/Cwd` info table,
@@ -117,12 +186,16 @@ Copies of the same shell were also at `images/<r>/<r>/<r>/anonfox.php`,
 
 ## Limits
 
-* A shell in an unlisted, randomly named folder can't be found from outside
-  without its URL. For a site you control, scanning the files is the reliable
-  check (grep for the hashes above, or for `-215104)))));` in PHP files).
-* Other AnonymousFox builds may change the title or set a password; the locked
-  variant is recognized, but a changed title cuts detection down to the
-  remaining markers.
+* **External only.** A shell in an unlisted, randomly named folder can't be
+  found from outside without its URL. With file access, run
+  [PHP Malware Finder](https://github.com/jvoisin/php-malware-finder) instead;
+  the hashes above and the loader's tail `-215104)))));` also make quick grep
+  targets for this exact build.
+* **Clean means "nothing visible".** An infection that serves no spam and uses
+  renamed files leaves nothing for an outside scan to see.
+* **Other builds.** AnonymousFox builds may change the title or set a
+  password; the locked variant is recognized, but a changed title cuts
+  detection down to the remaining markers.
 
 ## Tests
 

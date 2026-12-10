@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "f35scan"
 version = "0.1.0"
-description = "Scan domains for the AnonymousFox 'F35 Manager' PHP web shell"
+description = "External scanner for the AnonymousFox 'F35 Manager' web shell on WordPress sites, for when you have no server access"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []

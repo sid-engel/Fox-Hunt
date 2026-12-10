@@ -1,4 +1,4 @@
-"""Command line: f35scan example.com other.org -f domains.txt --json out.json"""
+"""Command line: f35scan example.com -f domains.txt -o results.csv"""
 
 from __future__ import annotations
 
@@ -6,12 +6,40 @@ import argparse
 import concurrent.futures as cf
 import csv
 import json
+import os
 import sys
 import threading
 import time
 
 from . import __version__
-from .scanner import Http, Scanner
+from .reputation import Reputation
+from .scanner import Http, Scanner, normalise_target
+
+def load_env(path: str | None = None) -> str | None:
+    """Load KEY=VALUE lines from .env into os.environ without overriding values
+    already set. Looks in the current folder, then the project folder.
+    Returns the file used, if any."""
+    from pathlib import Path
+
+    candidates = [Path(path)] if path else [Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"]
+    for f in candidates:
+        if not f.is_file():
+            continue
+        for line in f.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, val = line.removeprefix("export ").partition("=")
+            key, val = key.strip(), val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
+                val = val[1:-1]
+            if key and val and key not in os.environ:
+                os.environ[key] = val
+        return str(f)
+    if path:
+        raise FileNotFoundError(path)
+    return None
+
 
 COLOURS = {"infected": "\033[1;31m", "compromised": "\033[31m", "suspicious": "\033[1;33m", "clean": "\033[32m", "error": "\033[2m"}
 RESET = "\033[0m"
@@ -33,60 +61,73 @@ def _targets(args) -> list[str]:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="f35scan",
-        description="Scan domains for the AnonymousFox 'F35 Manager' web shell. GET requests only.",
+        description="External scan of domains for the AnonymousFox 'F35 Manager' web shell and the hack "
+                    "it comes with, for sites you can't log into. Less reliable than scanning the server's "
+                    "files: with file access, use PHP Malware Finder "
+                    "(https://github.com/jvoisin/php-malware-finder). Third-party lookups switch on when "
+                    "their API key is in .env (see .env.example).",
     )
-    p.add_argument("targets", nargs="*", help="domains or full URLs (a URL with a path is fingerprinted directly)")
+    p.add_argument("targets", nargs="*", help="domains or full URLs (a URL with a path is checked directly)")
     p.add_argument("-f", "--file", action="append", help="file with one target per line ('-' for stdin)")
+    p.add_argument("-o", "--output", metavar="FILE",
+                   help="save results: .json or .csv by extension ('-' for JSON on stdout)")
     p.add_argument("-w", "--workers", type=int, default=4, help="domains scanned at once (default 4)")
-    p.add_argument("-t", "--threads", type=int, default=6, help="requests in flight per domain (default 6)")
-    p.add_argument("--timeout", type=float, default=10.0, help="per-request timeout, seconds (default 10)")
-    p.add_argument("--max-requests", type=int, default=250, help="request cap per domain (default 250)")
-    p.add_argument("--insecure", action="store_true", help="do not verify TLS certificates")
-    p.add_argument("--http-only", action="store_true", help="use http:// (default: https, falling back to http)")
-    p.add_argument("--no-probe", action="store_true", help="skip known shell file names")
-    p.add_argument("--no-crawl", action="store_true", help="skip directory-listing crawl")
-    p.add_argument("--no-iocs", action="store_true", help="skip related intrusion indicators")
-    p.add_argument("--json", metavar="PATH", help="write full results as JSON ('-' for stdout)")
-    p.add_argument("--csv", metavar="PATH", help="write one row per finding as CSV")
-    p.add_argument("-q", "--quiet", action="store_true", help="only print infected/compromised/suspicious domains")
-    p.add_argument(
-        "-v", "--verbose", action="count", default=0,
-        help="-v: show each step live (phases, listings, findings); -vv: also every request",
-    )
-    p.add_argument("--no-color", action="store_true")
+    p.add_argument("-q", "--quiet", action="store_true", help="only print domains with findings")
+    p.add_argument("-v", "--verbose", action="count", default=0,
+                   help="-v: show each step live; -vv: also every request")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
 
+def _build_reputation(targets, log) -> Reputation:
+    vt_rate = float(os.environ.get("F35SCAN_VT_RATE") or 4)
+    rep = Reputation(
+        urlscan=True,
+        urlscan_key=os.environ.get("F35SCAN_URLSCAN_KEY"),
+        gsb_key=os.environ.get("F35SCAN_GSB_KEY"),
+        vt_key=os.environ.get("F35SCAN_VT_KEY"),
+        vt_per_minute=vt_rate,
+        log=(lambda lvl, msg: log(lvl, "reputation", msg)) if log else None,
+    )
+    # Always say what leaves the machine.
+    lines = ["urlscan.io (global F35 search; sends none of your domains)"]
+    if rep.gsb_key:
+        lines.append("Google Safe Browsing (sends your target URLs to Google)")
+    if rep.vt_key:
+        mins = len(targets) / max(vt_rate, 0.01)
+        lines.append(f"VirusTotal (sends your target domains; {vt_rate:g}/min, ~{mins:.0f} min for this run)")
+    print("f35scan: lookups: " + "; ".join(lines), file=sys.stderr)
+    rep.prepare([normalise_target(t)[0] for t in targets])
+    for note in rep.notes:
+        print(f"f35scan: {note}", file=sys.stderr)
+    return rep
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    load_env()
     targets = _targets(args)
     if not targets:
         build_parser().print_usage(sys.stderr)
         print("f35scan: no targets given", file=sys.stderr)
         return 64
+    if args.output and args.output != "-" and not args.output.lower().endswith((".json", ".csv")):
+        print("f35scan: -o needs a .json or .csv file name", file=sys.stderr)
+        return 64
 
-    colour = sys.stdout.isatty() and not args.no_color and args.json != "-"
-    log = _make_logger(args.verbose, sys.stderr.isatty() and not args.no_color) if args.verbose else None
+    no_colour = bool(os.environ.get("NO_COLOR"))
+    to_stdout_json = args.output == "-"
+    colour = sys.stdout.isatty() and not no_colour and not to_stdout_json
+    log = _make_logger(args.verbose, sys.stderr.isatty() and not no_colour) if args.verbose else None
     if log:
-        parts = [n for n, on in (("probe", not args.no_probe), ("crawl", not args.no_crawl),
-                                 ("iocs", not args.no_iocs)) if on]
-        log(1, "-", f"{len(targets)} target(s); checks: {', '.join(parts) or 'none'}; "
-                    f"{args.workers} domain(s) at once, {args.threads} requests each; "
-                    f"timeout {args.timeout:g}s; cap {args.max_requests} requests/domain; "
-                    f"TLS verify {'off' if args.insecure else 'on'}")
+        log(1, "-", f"{len(targets)} target(s); {args.workers} domain(s) at once")
 
     scanner = Scanner(
-        http=Http(timeout=args.timeout, verify_tls=not args.insecure),
-        threads=args.threads,
-        crawl=not args.no_crawl,
-        probe=not args.no_probe,
-        iocs=not args.no_iocs,
-        max_requests=args.max_requests,
-        schemes=("http",) if args.http_only else ("https", "http"),
+        http=Http(timeout=10.0, verify_tls=False),  # hacked sites often have broken certs; nothing secret is sent
+        reputation=_build_reputation(targets, log),
         log=log,
     )
-    out = sys.stderr if args.json == "-" else sys.stdout
+    out = sys.stderr if to_stdout_json else sys.stdout
 
     results = []
     with cf.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
@@ -101,27 +142,15 @@ def main(argv: list[str] | None = None) -> int:
     counts = {v: sum(r.verdict == v for r in results) for v in ("infected", "compromised", "suspicious", "clean", "error")}
     print(
         f"\n{len(results)} scanned: {counts['infected']} infected, {counts['compromised']} compromised, "
-        f"{counts['suspicious']} suspicious, "
-        f"{counts['clean']} clean, {counts['error']} unreachable",
+        f"{counts['suspicious']} suspicious, {counts['clean']} clean, {counts['error']} unreachable",
         file=out,
     )
 
-    if args.json:
-        data = json.dumps([r.to_dict() for r in results], indent=2)
-        if args.json == "-":
-            print(data)
-        else:
-            with open(args.json, "w", encoding="utf-8") as fh:
-                fh.write(data + "\n")
-    if args.csv:
-        with open(args.csv, "w", newline="", encoding="utf-8") as fh:
-            w = csv.writer(fh)
-            w.writerow(["target", "verdict", "severity", "kind", "url", "detail"])
-            for r in results:
-                if not r.findings:
-                    w.writerow([r.target, r.verdict, "", "", r.base_url or "", r.error or ""])
-                for f in r.findings:
-                    w.writerow([r.target, r.verdict, f.severity, f.kind, f.url, f.detail])
+    if args.output:
+        _write(results, args.output)
+    if counts["infected"] or counts["compromised"] or counts["suspicious"]:
+        print("This was an external scan. For sites you can log into, confirm and clean up with a file\n"
+              "scanner such as PHP Malware Finder: https://github.com/jvoisin/php-malware-finder", file=out)
 
     if counts["infected"]:
         return 3
@@ -130,6 +159,25 @@ def main(argv: list[str] | None = None) -> int:
     if counts["suspicious"]:
         return 1
     return 0
+
+
+def _write(results, path: str) -> None:
+    if path == "-" or path.lower().endswith(".json"):
+        data = json.dumps([r.to_dict() for r in results], indent=2)
+        if path == "-":
+            print(data)
+        else:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(data + "\n")
+        return
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["target", "verdict", "severity", "kind", "url", "detail"])
+        for r in results:
+            if not r.findings:
+                w.writerow([r.target, r.verdict, "", "", r.base_url or "", r.error or ""])
+            for f in r.findings:
+                w.writerow([r.target, r.verdict, f.severity, f.kind, f.url, f.detail])
 
 
 def _make_logger(level: int, colour: bool):
@@ -164,5 +212,6 @@ def _print(r, out, colour: bool, quiet: bool) -> None:
     for f in r.findings:
         print(f"    {f.severity:<10} {f.kind:<14} {f.url}\n               {f.detail}", file=out)
     if r.verdict == "compromised":
-        print("    note: this kit's malware is on the site, but the F35 panel was not found. It lives\n"
-              "          under random folder names, so check the server's files to locate it.", file=out)
+        print("    note: the site is proven compromised, but the F35 panel was not found from outside\n"
+              "          (it lives under random folder names). With file access, scan the server with\n"
+              "          PHP Malware Finder: https://github.com/jvoisin/php-malware-finder", file=out)

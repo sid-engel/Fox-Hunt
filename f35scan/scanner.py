@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass, field
 from html.parser import HTMLParser
 
 from . import fingerprints as fp
+from . import spam
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -91,6 +92,7 @@ class Response:
     status: int
     body: bytes
     error: str | None = None
+    location: str | None = None  # redirect target the client did not follow (off-site)
 
 
 class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
@@ -113,15 +115,15 @@ class Http:
             urllib.request.HTTPSHandler(context=ctx), _SameHostRedirect()
         )
 
-    def get(self, url: str, ua: str = BROWSER_UA) -> Response:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": ua,
-                "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-                "Accept-Encoding": "gzip, deflate",
-            },
-        )
+    def get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None) -> Response:
+        headers = {
+            "User-Agent": ua,
+            "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+            "Accept-Encoding": "gzip, deflate",
+        }
+        if referer:
+            headers["Referer"] = referer
+        req = urllib.request.Request(url, headers=headers)
         try:
             with self._opener.open(req, timeout=self.timeout) as r:
                 return Response(r.geturl(), r.status, _decode(r, r.read(MAX_BODY)))
@@ -132,7 +134,8 @@ class Http:
                 body = b""
             finally:
                 e.close()
-            return Response(url, e.code, body)
+            loc = e.headers.get("Location") if e.headers else None
+            return Response(url, e.code, body, location=urllib.parse.urljoin(url, loc) if loc else None)
         except Exception as e:  # DNS, TLS, timeout, reset
             return Response(url, 0, b"", f"{type(e).__name__}: {e}")
 
@@ -238,6 +241,8 @@ class Scanner:
         crawl: bool = True,
         probe: bool = True,
         iocs: bool = True,
+        spam_checks: bool = True,
+        reputation=None,
         max_requests: int = 250,
         max_depth: int = 4,
         schemes: tuple[str, ...] = ("https", "http"),
@@ -251,6 +256,8 @@ class Scanner:
         self.crawl = crawl
         self.probe = probe
         self.iocs = iocs
+        self.spam_checks = spam_checks
+        self.reputation = reputation
         self.max_requests = max_requests
         self.max_depth = max_depth
         self.schemes = schemes
@@ -281,6 +288,9 @@ class Scanner:
         if explicit and has_scheme:
             self._log(1, f"phase: direct URL check: {explicit}")
             self._check_shell_url(explicit)
+
+        if self.reputation is not None and self.reputation.enabled:
+            self._check_reputation(host)
 
         base = self._pick_base(host)
         if explicit and not has_scheme and base is not None:
@@ -320,6 +330,11 @@ class Scanner:
         else:
             self._log(1, "phase: related indicators skipped (--no-iocs)")
 
+        if self.spam_checks:
+            self._check_spam(base, host)
+        else:
+            self._log(1, "phase: search-spam checks skipped (--no-spam)")
+
         self._finalise(res)
         self._log(1, f"scan done: {res.verdict.upper()}, {len(res.findings)} finding(s), "
                      f"{res.requests} requests, {time.monotonic() - started:.1f}s")
@@ -331,7 +346,7 @@ class Scanner:
         if self.log:
             self.log(level, self._res.target, msg)
 
-    def _get(self, url: str, ua: str = BROWSER_UA) -> Response | None:
+    def _get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None) -> Response | None:
         with self._lock:
             if self._res.requests >= self.max_requests:
                 first = not self._capped
@@ -341,12 +356,14 @@ class Scanner:
                 return None
             self._res.requests += 1
         t0 = time.monotonic()
-        r = self.http.get(url, ua)
+        r = self.http.get(url, ua, referer) if referer else self.http.get(url, ua)
         if self.log:
             ms = (time.monotonic() - t0) * 1000
             who = " [as Googlebot]" if ua == fp.CLOAK_UA else ""
+            if referer:
+                who += f" [Referer: {referer}]"
             if r.status:
-                moved = f" -> {r.url}" if r.url != url else ""
+                moved = f" -> {r.url}" if r.url != url else (f" -> Location {r.location}" if r.location else "")
                 self._log(2, f"GET {url}{who} -> {r.status} ({len(r.body):,} B, {ms:.0f} ms){moved}")
             else:
                 self._log(2, f"GET {url}{who} -> failed: {r.error} ({ms:.0f} ms)")
@@ -376,6 +393,7 @@ class Scanner:
             self._log(1, f"trying {base}")
             r = self._get(base)
             if r and r.status:
+                self._home = r
                 return base
             errors.append(f"{scheme}: {r.error if r else 'request cap'}")
         self._res.error = "; ".join(errors)
@@ -529,11 +547,140 @@ class Scanner:
                 )
             break
 
+    def _check_reputation(self, host: str) -> None:
+        self._log(1, "phase: reputation lookups")
+        for f in self.reputation.findings_for(host):
+            self._add(f.severity, f.kind, f.url, f.detail)
+            for u in f.recheck:
+                self._log(1, f"rechecking third-party URL live: {u}")
+                self._check_shell_url(u)
+
+    def _check_spam(self, base: str, host: str) -> None:
+        self._log(1, "phase: search-spam checks (homepage, robots.txt, pki-validation; visitor vs Googlebot)")
+        own = urllib.parse.urlsplit(base).hostname or host
+        home = getattr(self, "_home", None)
+
+        # 1. Homepage: visitor vs Googlebot.
+        bot = self._get(base, fp.CLOAK_UA)
+        if home and bot and home.status == 200:
+            if bot.status in (403, 429, 503) or not bot.status:
+                self._log(1, f"Googlebot request answered {bot.status or bot.error}; likely a firewall "
+                             "verifying real Googlebot, so the cloaking check is inconclusive")
+            elif bot.status == 200:
+                self._judge_cloak(base, "homepage", home.body, bot.body, own)
+            elif bot.location and not spam.is_own(urllib.parse.urlsplit(bot.location).hostname or "", own):
+                self._add("spam", "cloaking", base, f"homepage redirects Googlebot off-site to {bot.location}")
+
+        # 2. Visitor arriving from a Google search.
+        ref = self._get(base, BROWSER_UA, referer="https://www.google.com/")
+        plain_off = bool(home is not None and home.location and
+                         not spam.is_own(urllib.parse.urlsplit(home.location).hostname or "", own))
+        if ref and ref.location and not plain_off:
+            dest = urllib.parse.urlsplit(ref.location).hostname or ""
+            if dest and not spam.is_own(dest, own):
+                self._add("spam", "search_redirect", base,
+                          f"visitors arriving from Google are redirected to {ref.location}; direct visitors are not")
+
+        # 3. Hidden links and odd plugin folders in the homepage visitors get.
+        if home and home.status == 200:
+            hosts, terms = spam.hidden_links(home.body, own)
+            if terms:
+                self._add("spam", "hidden_links", base,
+                          f"hidden block with spam terms ({', '.join(sorted(terms))}); "
+                          f"links to {', '.join(sorted(hosts)[:5]) or 'n/a'}")
+            elif len(hosts) >= 3:
+                self._add("suspicious", "hidden_links", base,
+                          f"{len(hosts)} off-site links inside hidden blocks: {', '.join(sorted(hosts)[:5])}")
+            visible = spam.spam_terms(home.body)
+            if visible and not terms:
+                self._log(1, f"spam terms visible on homepage: {', '.join(sorted(visible))} "
+                             "(not reported: could be legitimate content)")
+            slugs = spam.odd_slugs(home.body)
+            if slugs:
+                self._add("suspicious", "odd_plugin", base,
+                          f"page loads plugin/theme folders that match the kit or look random: {', '.join(slugs[:5])}")
+
+        # 4. robots.txt: visitor vs Googlebot, and foreign sitemaps.
+        rurl = urllib.parse.urljoin(base, "robots.txt")
+        rb, rg = self._get(rurl), self._get(rurl, fp.CLOAK_UA)
+        if rb and rg and rb.status == 200 and rg.status == 200:
+            if rb.body.strip() != rg.body.strip():
+                terms = spam.spam_terms(rg.body)
+                foreign = spam.robots_sitemap_hosts(rg.body, own)
+                if terms or foreign:
+                    self._add("spam", "cloaking", rurl,
+                              "robots.txt differs for Googlebot"
+                              + (f"; spam terms: {', '.join(sorted(terms))}" if terms else "")
+                              + (f"; sitemaps on {', '.join(sorted(foreign))}" if foreign else ""))
+                else:
+                    self._add("suspicious", "cloaking", rurl, "robots.txt differs for Googlebot")
+            else:
+                foreign = spam.robots_sitemap_hosts(rb.body, own)
+                if foreign:
+                    self._add("suspicious", "robots_sitemap", rurl,
+                              f"robots.txt lists sitemaps on other sites: {', '.join(sorted(foreign))}")
+        if rb and rb.status == 200:
+            self._check_doorway_sitemaps(rurl, rb.body, own)
+
+        # 5. The doorway folder seen in this intrusion.
+        purl = urllib.parse.urljoin(base, ".well-known/pki-validation/")
+        pg = self._get(purl, fp.CLOAK_UA)
+        if pg and pg.status == 200:
+            terms = spam.spam_terms(pg.body)
+            hosts = spam.external_hosts(pg.body, own)
+            if terms or len(hosts) >= 5:
+                what = ", ".join(sorted(terms)) or f"{len(hosts)} off-site links"
+                self._add("spam", "doorway", purl, f"doorway content for Googlebot ({what})")
+            elif is_listing(pg.body) and len(listing_children(purl, pg.body)) > 20:
+                n = len(listing_children(purl, pg.body))
+                self._add("suspicious", "doorway", purl,
+                          f"pki-validation folder lists {n} entries (a real one holds a few validation files)")
+
+    def _check_doorway_sitemaps(self, rurl: str, robots: bytes, own: str) -> None:
+        qs = spam.robots_doorway_sitemaps(robots, own)
+        if not qs:
+            return
+        self._log(1, f"robots.txt lists {len(qs)} query-string sitemap(s), a doorway-generator pattern; "
+                     "fetching up to 3 as Googlebot")
+        # Script-style ones (goods.php?sitemapN.xml) first: they hit the generator directly.
+        for sm in sorted(qs, key=lambda u: ".php?" not in u)[:3]:
+            r = self._get(sm, fp.CLOAK_UA)
+            if not r or r.status != 200:
+                continue
+            locs = spam.doorway_locs(r.body, own)
+            if len(locs) >= 5:
+                script = urllib.parse.urlsplit(locs[0]).path or "/"
+                self._add("spam", "doorway", sm,
+                          f"doorway generator at {script}: sitemap lists {len(locs)} generated pages "
+                          f"(e.g. {locs[0][:120]}); advertised in robots.txt")
+                return
+        if len(qs) >= 3:
+            self._add("suspicious", "doorway", rurl,
+                      f"robots.txt lists {len(qs)} query-string sitemaps (e.g. {qs[0]}); "
+                      "a doorway-generator pattern, but none could be confirmed")
+
+    def _judge_cloak(self, url: str, what: str, browser: bytes, bot: bytes, own: str) -> None:
+        c = spam.compare_bot_view(browser, bot, own)
+        self._log(1, f"{what}: Googlebot-only spam terms {c['bot_only_terms'] or 'none'}, "
+                     f"Googlebot-only off-site hosts {len(c['bot_only_hosts'])}, "
+                     f"size change {c['size_change']:.0%}")
+        if c["bot_only_terms"] and (c["bot_only_hosts"] or c["size_change"] > 0.2):
+            self._add("spam", "cloaking", url,
+                      f"{what} shows Googlebot spam visitors don't see ({', '.join(c['bot_only_terms'])}); "
+                      f"links to {', '.join(c['bot_only_hosts'][:5]) or 'n/a'}")
+        elif len(c["bot_only_hosts"]) >= 5:
+            self._add("suspicious", "cloaking", url,
+                      f"{what} shows Googlebot {len(c['bot_only_hosts'])} off-site links visitors don't get: "
+                      f"{', '.join(c['bot_only_hosts'][:5])}")
+        elif c["title_bot"] and c["title_browser"] and c["title_bot"] != c["title_browser"]:
+            self._add("suspicious", "cloaking", url,
+                      f'{what} title differs for Googlebot: "{c["title_bot"][:80]}" vs "{c["title_browser"][:80]}"')
+
     def _finalise(self, res: DomainResult) -> None:
         sev = [f.severity for f in res.findings]
         if "confirmed" in sev:
             res.verdict = "infected"
-        elif "malware" in sev or sev.count("suspicious") >= 2:
+        elif "malware" in sev or "spam" in sev or sev.count("suspicious") >= 2:
             res.verdict = "compromised"
         elif "suspicious" in sev:
             res.verdict = "suspicious"

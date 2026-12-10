@@ -9,3 +9,7 @@ results*.csv
 # Never commit live malware samples
 samples/
 *.zip
+# Local test data (may hold live samples or client files)
+testdata/
+# Local settings and API keys
+.env
