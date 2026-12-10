@@ -11,6 +11,25 @@ never clicks panel actions. Python 3.10+, standard library only.
 
 > Scan only domains you own or are authorized to assess.
 
+## Try it in your browser: [foxhunt.engeltech.us](https://foxhunt.engeltech.us)
+
+No install needed. **[Fox Hunt](https://foxhunt.engeltech.us)** is a free,
+hosted version of this scanner from Engel Tech. Enter a domain (or the full
+URL of a file you already suspect) and it runs the same checks as the CLI:
+
+* the F35 Manager panel, the files the kit drops, attacker admin accounts and
+  hidden search-spam pages;
+* a plain-language verdict, the step-by-step scan log, and a JSON download;
+* a shareable link to the result (results are kept for a day, then deleted);
+* addresses shown as plain text, so nobody opens malware by accident.
+
+A scan takes one to four minutes, with a limit of 5 scans a day. Like the CLI,
+it only reads what the site shows the public and never logs in or submits
+anything. Use it only on domains you own.
+
+Prefer the command line, need bulk scans, or want your own API keys? Use the
+CLI below.
+
 ### External scanning has limits
 
 Working from outside, the scanner only sees what a site serves over HTTP.
