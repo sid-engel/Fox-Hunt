@@ -1,7 +1,7 @@
 """Remote scanner: finds the F35 Manager web shell on a domain using only GETs.
 
 The shell sits under random folder names (e.g.
-/wp-content/iyfemxc/pifjcuv/buwgtrp/m.php), so a domain is checked four ways:
+/wp-content/qwxmzpl/tnvbrke/hjdslao/m.php), so a domain is checked four ways:
 
 1. Any full URL you pass is fingerprinted directly.
 2. The kit's known file names are probed in the usual WordPress drop folders.

@@ -42,7 +42,7 @@ parallel), `-t` (requests in parallel per domain).
 ## How it detects the shell
 
 The shell lives under random folder names (e.g.
-`/wp-content/iyfemxc/pifjcuv/buwgtrp/m.php`), so a guessed path will usually
+`/wp-content/qwxmzpl/tnvbrke/hjdslao/m.php`), so a guessed path will usually
 miss it. Each domain gets four checks:
 
 1. **Direct URL**: any target with a path is fingerprinted as given.

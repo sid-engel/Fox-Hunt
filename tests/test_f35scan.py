@@ -31,7 +31,7 @@ UPLOADER = (
     b"<form method='POST' enctype='multipart/form-data'><input type='file'name='file' />"
     b"<input type='submit' value='upload' /></form>"
 )
-HOME = b"<html><head><title>Law Office</title></head><body>Welcome</body></html>"
+HOME = b"<html><head><title>Example Site</title></head><body>Welcome</body></html>"
 
 
 def listing(path, entries):
@@ -43,11 +43,11 @@ def listing(path, entries):
 INFECTED_ROUTES = {
     "/": (200, HOME),
     "/wp-content/f35.php": (200, PANEL),
-    "/wp-content/iyfemxc/pifjcuv/buwgtrp/m.php": (200, PANEL),
-    "/wp-content/iyfemxc/pifjcuv/index.php?f=f": (200, UPLOADER),
-    "/images/": (200, listing("/images", ["ygjshco/", "logo.png"])),
-    "/images/ygjshco/": (200, listing("/images/ygjshco", ["anonfox.php"])),
-    "/images/ygjshco/anonfox.php": (200, PANEL),
+    "/wp-content/qwxmzpl/tnvbrke/hjdslao/m.php": (200, PANEL),
+    "/wp-content/qwxmzpl/tnvbrke/index.php?f=f": (200, UPLOADER),
+    "/images/": (200, listing("/images", ["kfrtwop/", "logo.png"])),
+    "/images/kfrtwop/": (200, listing("/images/kfrtwop", ["anonfox.php"])),
+    "/images/kfrtwop/anonfox.php": (200, PANEL),
     "/wp-content/mu-plugins/sso-loader.php": (200, b""),
     "/wp-content/mu-plugins/wp-compat-layer.php": (500, b""),
     "/wp-json/wp/v2/users?per_page=100": (200, json.dumps([{"slug": "admin"}, {"slug": "wphiddenbot"}]).encode()),
@@ -123,21 +123,21 @@ class ScanTests(unittest.TestCase):
     def test_infected_site(self):
         site = FakeSite(INFECTED_ROUTES)
         try:
-            r = scanner().scan(f"http://{site.host}/wp-content/iyfemxc/pifjcuv/buwgtrp/m.php#")
+            r = scanner().scan(f"http://{site.host}/wp-content/qwxmzpl/tnvbrke/hjdslao/m.php#")
         finally:
             site.close()
         self.assertEqual(r.verdict, "infected")
         by_url = {f.url.split(site.host)[1]: f for f in r.findings}
         # explicit URL, with cloaking corroborated
-        f = by_url["/wp-content/iyfemxc/pifjcuv/buwgtrp/m.php"]
+        f = by_url["/wp-content/qwxmzpl/tnvbrke/hjdslao/m.php"]
         self.assertEqual(f.kind, "f35_panel")
         self.assertIn("cloaking", f.detail)
         # uploader one level above the shell folder
-        self.assertEqual(by_url["/wp-content/iyfemxc/pifjcuv/index.php?f=f"].kind, "f35_uploader")
+        self.assertEqual(by_url["/wp-content/qwxmzpl/tnvbrke/index.php?f=f"].kind, "f35_uploader")
         # known-name probe
         self.assertEqual(by_url["/wp-content/f35.php"].kind, "f35_panel")
         # directory-listing crawl
-        self.assertEqual(by_url["/images/ygjshco/anonfox.php"].kind, "f35_panel")
+        self.assertEqual(by_url["/images/kfrtwop/anonfox.php"].kind, "f35_panel")
         # related indicators
         self.assertEqual(by_url["/wp-content/mu-plugins/sso-loader.php"].severity, "suspicious")
         self.assertIn("wphiddenbot", by_url["/wp-json/wp/v2/users?per_page=100"].detail)
@@ -146,7 +146,7 @@ class ScanTests(unittest.TestCase):
         site = FakeSite(INFECTED_ROUTES)
         try:
             r = Scanner(http=Http(timeout=3), probe=False, crawl=False, iocs=False).scan(
-                f"{site.host}/wp-content/iyfemxc/pifjcuv/buwgtrp/m.php")
+                f"{site.host}/wp-content/qwxmzpl/tnvbrke/hjdslao/m.php")
         finally:
             site.close()
         kinds = sorted(f.kind for f in r.findings)
