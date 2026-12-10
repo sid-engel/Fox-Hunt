@@ -1,4 +1,4 @@
-# f35scan
+# Fox Hunt / f35scan
 
 Scans domains for the AnonymousFox **"F35 Manager"** PHP web shell: a file
 manager and attack panel that intruders drop into compromised WordPress sites.
