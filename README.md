@@ -21,11 +21,18 @@ evidence around it, and can miss an infection that leaves no public trace.
 Treat a clean result as "nothing visible from outside", not as proof.
 
 **If you have file access to the server, use a file scanner instead.** It
-reads every file, so it is far more reliable. We recommend
-[PHP Malware Finder](https://github.com/jvoisin/php-malware-finder), which
-scans the whole site with YARA rules and catches packed or scrambled PHP like
-this shell. Use f35scan for sites you can't log into, or to triage many
-domains quickly.
+reads every file, so it is far more reliable:
+
+* [PHP Antimalware Scanner (AMWScan)](https://github.com/marcocesarato/PHP-Antimalware-Scanner):
+  actively maintained, scans a whole site for web shells and obfuscated PHP
+  like this one, and verifies WordPress core files against official checksums.
+* [php2shell-scanner](https://github.com/Evil0ctal/php2shell-scanner): if the
+  site may have been hit through the 2026 PHP2Shell bug
+  (`session.upload_progress`, CVE-2026-109618 / CVE-2026-109619), its read-only
+  forensics mode looks for the web shells, poisoned sessions and persistence
+  that attack leaves behind. Newer and much smaller project; check it suits you.
+
+Use f35scan for sites you can't log into, or to triage many domains quickly.
 
 ## Usage
 
@@ -187,9 +194,8 @@ Copies of the same shell were also at `images/<r>/<r>/<r>/anonfox.php`,
 ## Limits
 
 * **External only.** A shell in an unlisted, randomly named folder can't be
-  found from outside without its URL. With file access, run
-  [PHP Malware Finder](https://github.com/jvoisin/php-malware-finder) instead;
-  the hashes above and the loader's tail `-215104)))));` also make quick grep
+  found from outside without its URL. With file access, run a file scanner
+  instead (see the top of this README); the hashes above and the loader's tail `-215104)))));` also make quick grep
   targets for this exact build.
 * **Clean means "nothing visible".** An infection that serves no spam and uses
   renamed files leaves nothing for an outside scan to see.

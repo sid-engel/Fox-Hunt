@@ -63,8 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="f35scan",
         description="External scan of domains for the AnonymousFox 'F35 Manager' web shell and the hack "
                     "it comes with, for sites you can't log into. Less reliable than scanning the server's "
-                    "files: with file access, use PHP Malware Finder "
-                    "(https://github.com/jvoisin/php-malware-finder). Third-party lookups switch on when "
+                    "files: with file access, use a file scanner such as AMWScan "
+                    "(https://github.com/marcocesarato/PHP-Antimalware-Scanner). Third-party lookups switch on when "
                     "their API key is in .env (see .env.example).",
     )
     p.add_argument("targets", nargs="*", help="domains or full URLs (a URL with a path is checked directly)")
@@ -150,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         _write(results, args.output)
     if counts["infected"] or counts["compromised"] or counts["suspicious"]:
         print("This was an external scan. For sites you can log into, confirm and clean up with a file\n"
-              "scanner such as PHP Malware Finder: https://github.com/jvoisin/php-malware-finder", file=out)
+              "scanner such as AMWScan: https://github.com/marcocesarato/PHP-Antimalware-Scanner", file=out)
 
     if counts["infected"]:
         return 3
@@ -214,4 +214,4 @@ def _print(r, out, colour: bool, quiet: bool) -> None:
     if r.verdict == "compromised":
         print("    note: the site is proven compromised, but the F35 panel was not found from outside\n"
               "          (it lives under random folder names). With file access, scan the server with\n"
-              "          PHP Malware Finder: https://github.com/jvoisin/php-malware-finder", file=out)
+              "          AMWScan: https://github.com/marcocesarato/PHP-Antimalware-Scanner", file=out)
