@@ -1,0 +1,559 @@
+"""Remote scanner: finds the F35 Manager web shell on a domain using only GETs.
+
+The shell sits under random folder names (e.g.
+/wp-content/iyfemxc/pifjcuv/buwgtrp/m.php), so a domain is checked four ways:
+
+1. Any full URL you pass is fingerprinted directly.
+2. The kit's known file names are probed in the usual WordPress drop folders.
+3. Open directory listings are crawled (shallow, capped) for shell files.
+4. Other indicators from the same intrusion are checked (rogue mu-plugins,
+   root droppers, attacker admin logins exposed by the REST API).
+
+Only (1) to (3) can confirm the shell. (4) marks a domain as suspicious.
+The scanner never POSTs and never follows panel actions.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as cf
+import copy
+import json
+import re
+import secrets
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+from dataclasses import asdict, dataclass, field
+from html.parser import HTMLParser
+
+from . import fingerprints as fp
+
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+MAX_BODY = 768 * 1024
+
+# Folders the kit was seen dropping into, plus the usual WordPress spots.
+PROBE_DIRS = [
+    "",
+    "images",
+    "wp-content",
+    "wp-content/uploads",
+    "wp-content/plugins",
+    "wp-content/themes",
+    "wp-content/languages",
+    "wp-content/mu-plugins",
+    "wp-includes",
+    "wp-admin",
+    "cgi-bin",
+    ".well-known",
+]
+SHELL_NAMES = ["m.php", "f35.php", "anonfox.php", "ufox.php", "fox.php"]
+
+# Folders worth checking for an open directory listing.
+LISTING_DIRS = [
+    "images/",
+    "wp-content/",
+    "wp-content/uploads/",
+    "wp-content/languages/",
+    "wp-content/mu-plugins/",
+    "wp-content/plugins/",
+]
+
+# Files from the same intrusion. A path counts as present when it answers
+# differently from a made-up path in the same folder (e.g. 500 or 200 where a
+# missing file gives 404). Contents are then checked: served PHP source or the
+# backdoor login form prove malware, mere presence is only suspicious.
+IOC_PATHS = {
+    "voucher.php": "root dropper",
+    "wp-log1n.php": "fake login page",
+    "wp-slgnup.gz": "dropped archive",
+    "wp-content/uploads/.s.php": "uploads web shell",
+    "wp-content/mu-plugins/sso-loader.php": "rogue mu-plugin",
+    "wp-content/mu-plugins/wp-compat-layer.php": "rogue mu-plugin",
+    "wp-content/mu-plugins/site-compat-layer.php": "rogue mu-plugin",
+    "wp-content/mu-plugins/content-tools.php": "rogue mu-plugin",
+}
+ATTACKER_LOGINS = {"wpenginebot", "wphiddenbot", "whoadminknows"}
+
+
+# --------------------------------------------------------------------------- HTTP
+
+
+@dataclass
+class Response:
+    url: str
+    status: int
+    body: bytes
+    error: str | None = None
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but never across hosts (a shell does not redirect)."""
+
+    def redirect_request(self, req, fp_, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            return None
+        return super().redirect_request(req, fp_, code, msg, headers, newurl)
+
+
+class Http:
+    def __init__(self, timeout: float = 10.0, verify_tls: bool = True):
+        self.timeout = timeout
+        ctx = ssl.create_default_context()
+        if not verify_tls:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ctx), _SameHostRedirect()
+        )
+
+    def get(self, url: str, ua: str = BROWSER_UA) -> Response:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": ua,
+                "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+                "Accept-Encoding": "gzip, deflate",
+            },
+        )
+        try:
+            with self._opener.open(req, timeout=self.timeout) as r:
+                return Response(r.geturl(), r.status, _decode(r, r.read(MAX_BODY)))
+        except urllib.error.HTTPError as e:
+            try:
+                body = _decode(e, e.read(MAX_BODY))
+            except Exception:
+                body = b""
+            finally:
+                e.close()
+            return Response(url, e.code, body)
+        except Exception as e:  # DNS, TLS, timeout, reset
+            return Response(url, 0, b"", f"{type(e).__name__}: {e}")
+
+
+def _decode(resp, raw: bytes) -> bytes:
+    enc = (resp.headers.get("Content-Encoding") or "").lower()
+    try:
+        if enc == "gzip":
+            return zlib.decompressobj(31).decompress(raw)  # tolerates truncation
+        if enc == "deflate":
+            try:
+                return zlib.decompress(raw)
+            except zlib.error:
+                return zlib.decompress(raw, -15)
+    except Exception:
+        pass
+    return raw
+
+
+# ------------------------------------------------------------------------ results
+
+
+@dataclass
+class Finding:
+    severity: str  # "confirmed" (F35 panel), "malware" (kit malware proven by content), "suspicious"
+    kind: str
+    url: str
+    detail: str
+
+
+@dataclass
+class DomainResult:
+    target: str
+    base_url: str | None = None
+    verdict: str = "clean"  # clean | suspicious | compromised | infected | error
+    findings: list[Finding] = field(default_factory=list)
+    requests: int = 0
+    error: str | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ------------------------------------------------------------------------- helper
+
+
+class _Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.hrefs: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            for k, v in attrs:
+                if k == "href" and v:
+                    self.hrefs.append(v)
+
+
+_LISTING_RE = re.compile(rb"<title>\s*Index of /|<h1>\s*Index of /", re.I)
+
+
+def is_listing(body: bytes) -> bool:
+    return bool(_LISTING_RE.search(body))
+
+
+def listing_children(dir_url: str, body: bytes) -> list[str]:
+    p = _Links()
+    try:
+        p.feed(body.decode("utf-8", "replace"))
+    except Exception:
+        return []
+    out = []
+    for h in p.hrefs:
+        if h.startswith(("?", "#", "/", "..")) or "://" in h or h.startswith("mailto:"):
+            continue  # sort links, parent dir, absolute links
+        out.append(urllib.parse.urljoin(dir_url, h))
+    return out
+
+
+def normalise_target(raw: str) -> tuple[str, str | None]:
+    """Return (host, explicit_url). explicit_url is set when a path was given."""
+    raw = raw.strip()
+    if "://" not in raw:
+        raw = "https://" + raw
+    parts = urllib.parse.urlsplit(raw)
+    host = (parts.hostname or "").lower()
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    explicit = None
+    if parts.path not in ("", "/") or parts.query:
+        explicit = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
+    return host, explicit
+
+
+# ------------------------------------------------------------------------ scanner
+
+
+class Scanner:
+    def __init__(
+        self,
+        http: Http | None = None,
+        threads: int = 6,
+        crawl: bool = True,
+        probe: bool = True,
+        iocs: bool = True,
+        max_requests: int = 250,
+        max_depth: int = 4,
+        schemes: tuple[str, ...] = ("https", "http"),
+        log=None,
+    ):
+        """log: optional callable(level, target, message). Level 1 = progress,
+        level 2 = every request."""
+        self.http = http or Http()
+        self.log = log
+        self.threads = threads
+        self.crawl = crawl
+        self.probe = probe
+        self.iocs = iocs
+        self.max_requests = max_requests
+        self.max_depth = max_depth
+        self.schemes = schemes
+
+    # ---- public
+
+    def scan(self, raw_target: str) -> DomainResult:
+        # Per-scan state lives on a shallow copy, so one Scanner can serve
+        # many domains from many threads.
+        return copy.copy(self)._run(raw_target)
+
+    def _run(self, raw_target: str) -> DomainResult:
+        host, explicit = normalise_target(raw_target)
+        res = DomainResult(target=raw_target.strip())
+        if not host:
+            res.verdict, res.error = "error", "could not parse target"
+            return res
+
+        self._res = res
+        self._seen: set[str] = set()
+        self._lock = threading.Lock()
+        self._capped = False
+        started = time.monotonic()
+        self._log(1, f"scan start (host {host})")
+
+        # A URL typed without a scheme waits until we know which scheme answers.
+        has_scheme = "://" in raw_target
+        if explicit and has_scheme:
+            self._log(1, f"phase: direct URL check: {explicit}")
+            self._check_shell_url(explicit)
+
+        base = self._pick_base(host)
+        if explicit and not has_scheme and base is not None:
+            explicit = base.split("://", 1)[0] + "://" + explicit.split("://", 1)[1]
+            self._log(1, f"phase: direct URL check: {explicit}")
+            self._check_shell_url(explicit)
+        if base is None:
+            self._log(1, f"unreachable: {res.error}")
+            if not res.findings:
+                res.verdict = "error"
+            self._finalise(res)
+            return res
+        res.base_url = base
+        self._log(1, f"base URL: {base}")
+
+        if self.probe:
+            urls = [
+                urllib.parse.urljoin(base, f"{d}/{n}" if d else n)
+                for d in PROBE_DIRS
+                for n in SHELL_NAMES
+            ]
+            self._log(1, f"phase: known-name probe ({len(urls)} URLs: "
+                         f"{len(SHELL_NAMES)} names x {len(PROBE_DIRS)} folders)")
+            n0 = len(res.findings)
+            self._parallel(self._check_shell_url, urls)
+            self._log(1, f"known-name probe done: {len(res.findings) - n0} finding(s)")
+        else:
+            self._log(1, "phase: known-name probe skipped (--no-probe)")
+
+        if self.crawl:
+            self._crawl(base)
+        else:
+            self._log(1, "phase: directory-listing crawl skipped (--no-crawl)")
+
+        if self.iocs:
+            self._check_iocs(base)
+        else:
+            self._log(1, "phase: related indicators skipped (--no-iocs)")
+
+        self._finalise(res)
+        self._log(1, f"scan done: {res.verdict.upper()}, {len(res.findings)} finding(s), "
+                     f"{res.requests} requests, {time.monotonic() - started:.1f}s")
+        return res
+
+    # ---- internals
+
+    def _log(self, level: int, msg: str) -> None:
+        if self.log:
+            self.log(level, self._res.target, msg)
+
+    def _get(self, url: str, ua: str = BROWSER_UA) -> Response | None:
+        with self._lock:
+            if self._res.requests >= self.max_requests:
+                first = not self._capped
+                self._capped = True
+                if first:
+                    self._log(1, f"request cap ({self.max_requests}) reached; remaining checks skipped")
+                return None
+            self._res.requests += 1
+        t0 = time.monotonic()
+        r = self.http.get(url, ua)
+        if self.log:
+            ms = (time.monotonic() - t0) * 1000
+            who = " [as Googlebot]" if ua == fp.CLOAK_UA else ""
+            if r.status:
+                moved = f" -> {r.url}" if r.url != url else ""
+                self._log(2, f"GET {url}{who} -> {r.status} ({len(r.body):,} B, {ms:.0f} ms){moved}")
+            else:
+                self._log(2, f"GET {url}{who} -> failed: {r.error} ({ms:.0f} ms)")
+        return r
+
+    def _parallel(self, fn, items):
+        with cf.ThreadPoolExecutor(max_workers=self.threads) as ex:
+            list(ex.map(fn, items))
+
+    def _add(self, severity, kind, url, detail):
+        with self._lock:
+            self._res.findings.append(Finding(severity, kind, url, detail))
+        self._log(1, f"FOUND [{severity}] {kind}: {url} ({detail})")
+
+    def _claim(self, url: str) -> bool:
+        """True the first time a URL is seen in this scan."""
+        with self._lock:
+            if url in self._seen:
+                return False
+            self._seen.add(url)
+            return True
+
+    def _pick_base(self, host: str) -> str | None:
+        errors = []
+        for scheme in self.schemes:
+            base = f"{scheme}://{host}/"
+            self._log(1, f"trying {base}")
+            r = self._get(base)
+            if r and r.status:
+                return base
+            errors.append(f"{scheme}: {r.error if r else 'request cap'}")
+        self._res.error = "; ".join(errors)
+        return None
+
+    def _check_shell_url(self, url: str) -> None:
+        if not self._claim(url):
+            return
+        r = self._get(url)
+        if not r or not r.status:
+            return
+        m = fp.match_body(r.body)
+        if not m.hit:
+            if m.markers:
+                self._log(1, f"partial match at {url} (markers: {', '.join(m.markers)}); "
+                             "not enough to confirm")
+            return
+        if m.kind == "panel":
+            detail = f"F35 Manager panel open (markers: {', '.join(m.markers)})"
+            if m.title:
+                detail += f'; title "{m.title[:120]}"'
+            cloak = self._get(url, fp.CLOAK_UA)
+            if cloak and cloak.status == 404 and not fp.match_body(cloak.body).hit:
+                detail += "; returns 404 to Googlebot (cloaking)"
+            elif cloak and cloak.status:
+                detail += "; no Googlebot cloaking in this build"
+            self._add("confirmed", "f35_panel", url, detail)
+            self._check_uploader(url)
+        elif m.kind == "locked":
+            self._add("confirmed", "f35_locked", url, "F35 Manager password prompt")
+            self._check_uploader(url)
+        elif m.kind == "uploader":
+            self._add("confirmed", "f35_uploader", url, "F35 kit file uploader form")
+
+    def _check_uploader(self, shell_url: str) -> None:
+        # Kit layout: <a>/<b>/index.php (uploader) and <a>/<b>/<c>/m.php (shell).
+        parts = urllib.parse.urlsplit(shell_url)
+        segs = parts.path.rstrip("/").split("/")  # ['', 'a', 'b', 'c', 'm.php']
+        if len(segs) < 4:
+            return  # shell not inside the kit's nested folders
+        up_path = "/".join(segs[:-2]) + "/index.php"
+        url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, up_path, "f=f", ""))
+        if not self._claim(url):
+            return
+        r = self._get(url)
+        if r and r.status == 200 and fp.UPLOADER_MARKER.search(r.body):
+            self._add("confirmed", "f35_uploader", url, "F35 kit file uploader form next to the shell")
+
+    def _crawl(self, base: str) -> None:
+        frontier = [(urllib.parse.urljoin(base, d), 0) for d in LISTING_DIRS]
+        self._log(1, f"phase: directory-listing crawl ({len(frontier)} start folders, "
+                     f"max depth {self.max_depth})")
+        listings = 0
+        visited: set[str] = set()
+        while frontier:
+            batch, frontier = frontier, []
+            batch = [(u, d) for u, d in batch if u not in visited]
+            for u, _ in batch:
+                visited.add(u)
+            results: list[tuple[str, int, Response | None]] = []
+
+            def fetch(item):
+                u, d = item
+                results.append((u, d, self._get(u)))
+
+            self._parallel(fetch, batch)
+            shell_candidates = []
+            for u, depth, r in results:
+                if not r or r.status != 200 or not is_listing(r.body):
+                    continue
+                listings += 1
+                children = listing_children(u, r.body)
+                self._log(1, f"open listing: {u} ({len(children)} entries)")
+                for child in children:
+                    name = child.rstrip("/").rsplit("/", 1)[-1].lower()
+                    if child.endswith("/"):
+                        if depth + 1 <= self.max_depth:
+                            frontier.append((child, depth + 1))
+                    elif name in SHELL_NAMES or (name.endswith(".php") and depth >= 1):
+                        shell_candidates.append(child)
+            if shell_candidates:
+                self._log(1, f"fingerprinting {len(shell_candidates)} PHP file(s) from listings")
+            self._parallel(self._check_shell_url, shell_candidates)
+        self._log(1, f"crawl done: {listings} open listing(s), {len(visited)} folder(s) requested")
+
+    def _check_iocs(self, base: str) -> None:
+        self._log(1, f"phase: related indicators ({len(IOC_PATHS)} paths + WP REST user list)")
+
+        # One made-up path per folder (same extension), so "present" means
+        # "answers differently from a file that does not exist there".
+        canaries: dict[tuple[str, str], Response | None] = {}
+        for path in IOC_PATHS:
+            folder, ext = path.rpartition("/")[0], path.rpartition(".")[2]
+            canaries.setdefault((folder, ext), None)
+
+        def fetch_canary(key):
+            folder, ext = key
+            name = f"f35scan-{secrets.token_hex(6)}.{ext}"
+            r = self._get(urllib.parse.urljoin(base, f"{folder}/{name}" if folder else name))
+            canaries[key] = r
+            if r and r.status:
+                self._log(1, f"baseline for missing /{folder + '/' if folder else ''}*.{ext}: HTTP {r.status}")
+
+        self._parallel(fetch_canary, list(canaries))
+
+        def check(item):
+            path, label = item
+            url = urllib.parse.urljoin(base, path)
+            r = self._get(url)
+            if not r:
+                return
+            key = (path.rpartition("/")[0], path.rpartition(".")[2])
+            if not _present(r, canaries.get(key)):
+                return
+            if r.status == 200 and fp.match_body(r.body).hit:
+                self._check_shell_url(url)  # a shell at an indicator path
+                return
+            if r.status == 200 and fp.served_php_source(r.body):
+                self._add("malware", "ioc_malware", url,
+                          f"{label}: serves PHP source{' (gzipped)' if r.body[:2] == bytes([0x1F, 0x8B]) else ''}")
+            elif r.status == 200 and fp.BACKDOOR_LOGIN.search(r.body):
+                self._add("malware", "ioc_malware", url, f"{label}: backdoor login form (password field 'pwdyt')")
+            else:
+                why = "crashes when loaded directly" if r.status >= 500 else "exists"
+                self._add("suspicious", "ioc_path", url,
+                          f"{label} present (HTTP {r.status}, {why}; missing files give "
+                          f"{canaries[key].status if canaries.get(key) else '?'})")
+
+        self._parallel(check, list(IOC_PATHS.items()))
+
+        for path in ("wp-json/wp/v2/users?per_page=100", "?rest_route=/wp/v2/users&per_page=100"):
+            r = self._get(urllib.parse.urljoin(base, path))
+            if not r or r.status != 200:
+                continue
+            try:
+                users = json.loads(r.body.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if not isinstance(users, list):
+                continue
+            self._log(1, f"WP REST user list exposed: {len(users)} user(s)")
+            bad = sorted(
+                {str(u.get("slug", "")).lower() for u in users if isinstance(u, dict)} & ATTACKER_LOGINS
+            )
+            if bad:
+                self._add(
+                    "suspicious",
+                    "attacker_user",
+                    r.url,
+                    f"known attacker admin login(s) listed: {', '.join(bad)}",
+                )
+            break
+
+    def _finalise(self, res: DomainResult) -> None:
+        sev = [f.severity for f in res.findings]
+        if "confirmed" in sev:
+            res.verdict = "infected"
+        elif "malware" in sev or sev.count("suspicious") >= 2:
+            res.verdict = "compromised"
+        elif "suspicious" in sev:
+            res.verdict = "suspicious"
+        elif res.verdict != "error":
+            res.verdict = "clean"
+
+
+def _present(r: Response, canary: Response | None) -> bool:
+    """Does the path exist, judged against a made-up path in the same folder?"""
+    if not r.status or r.status in (404, 410):
+        return False
+    if canary is None or not canary.status:
+        return r.status == 200
+    if r.status != canary.status:
+        return True
+    return r.status == 200 and not _similar(r.body, canary.body)
+
+
+def _similar(a: bytes, b: bytes) -> bool:
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    return la > 0 and lb > 0 and abs(la - lb) / max(la, lb) < 0.05

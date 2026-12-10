@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+results*.json
+results*.csv
+# Never commit live malware samples
+samples/
+*.zip
