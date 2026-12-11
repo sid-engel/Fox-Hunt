@@ -517,3 +517,157 @@ class ReputationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SHELL_DIR = "/wp-content/qwxmzpl/tnvbrke/hjdslao"
+PHP_LOG = (
+    "[01-Dec-2026 10:00:00 UTC] PHP Warning:  Undefined variable $x in "
+    "/home/site/public_html/wp-content/plugins/akismet/class.akismet.php on line 12\n"
+    "[01-Dec-2026 10:00:01 UTC] PHP Warning:  file_get_contents(): read of 8192 bytes failed in "
+    f"/home/site/public_html{SHELL_DIR}/m.php on line 3\n"
+    "[01-Dec-2026 10:00:02 UTC] PHP Notice:  Undefined index: f in "
+    "/home/site/public_html/voucher.php on line 9\n"
+).encode()
+
+
+class KitPathTests(unittest.TestCase):
+    def test_classify(self):
+        from f35scan.kitpaths import classify
+        self.assertEqual(classify(f"{SHELL_DIR}/m.php"), "shell")
+        self.assertEqual(classify("wp-content/languages/abcdefg/hijklmn/opqrstu/f35.php"), "shell")
+        self.assertEqual(classify(f"{SHELL_DIR}/php.ini"), "kit")
+        self.assertEqual(classify("wp-log1n.php"), "ioc")
+        self.assertEqual(classify("wp-content/uploads/2024/05/m.php"), "name")
+        self.assertIsNone(classify("wp-content/plugins/akismet/classes/x.php"))  # real words
+        self.assertIsNone(classify("wp-content/plugins/akismet/akismet.php"))
+
+    def test_site_relative(self):
+        from f35scan.kitpaths import doc_roots, site_relative
+        roots = doc_roots(["/home/u/public_html/wp-content/a.php"])
+        self.assertEqual(site_relative("/home/u/public_html/voucher.php", roots), "voucher.php")
+        self.assertIsNone(site_relative("/usr/share/php/x.php", roots))
+
+
+class ErrorLogTests(unittest.TestCase):
+    def test_log_leads_to_live_shell(self):
+        site = FakeSite({"/": (200, HOME), "/error_log": (200, PHP_LOG), f"{SHELL_DIR}/m.php": (200, PANEL)})
+        try:
+            r = scanner().scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "infected")
+        self.assertIn("exposed_log", {f.kind for f in r.findings})
+        self.assertTrue(any(f.kind == "log_kit_path" and f.severity == "malware" and "m.php" in f.detail
+                            for f in r.findings))
+        self.assertTrue(any(f.kind == "f35_panel" and f.url.endswith(f"{SHELL_DIR}/m.php") for f in r.findings))
+        self.assertTrue(any("voucher.php" in f.detail for f in r.findings if f.kind == "log_kit_path"))
+
+    def test_log_naming_removed_shell_is_compromised(self):
+        site = FakeSite({"/": (200, HOME), "/wp-content/debug.log": (200, PHP_LOG)})
+        try:
+            r = scanner().scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "compromised")
+
+    def test_html_at_log_path_is_ignored(self):
+        page = b"<html><body>PHP Warning: how to fix it</body></html>"
+        site = FakeSite({"/": (200, HOME), "/error_log": (200, page)})
+        try:
+            r = scanner().scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual((r.verdict, r.findings), ("clean", []))
+
+    def test_ordinary_log_is_info_only(self):
+        log = b"[01-Dec-2026] PHP Warning:  x in /home/s/public_html/wp-content/themes/astra/functions.php on line 1\n"
+        site = FakeSite({"/": (200, HOME), "/error_log": (200, log)})
+        try:
+            r = scanner().scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "clean")
+        self.assertEqual([f.kind for f in r.findings], ["exposed_log"])
+
+
+class WaybackTests(unittest.TestCase):
+    def _rep(self, host, calls):
+        rows = [
+            ["original", "timestamp", "statuscode"],
+            [f"http://{host}{SHELL_DIR}/m.php", "20250101000000", "404"],
+            [f"http://{host}{SHELL_DIR}/m.php", "20250301000000", "200"],
+            [f"http://other.{host.split(':')[0]}{SHELL_DIR}/m.php", "20250301000000", "200"],  # other subdomain
+            [f"http://{host}/wp-content/plugins/akismet/classes/x.php", "20250301000000", "200"],
+        ]
+
+        def fetch(method, url, headers=None, body=None, timeout=30.0):
+            calls.append(url)
+            return 200, rows
+
+        return Reputation(wayback=True, fetch=fetch)
+
+    def test_archived_urls_filtering(self):
+        calls = []
+        got = self._rep("victim.test", calls).archived_urls("www.victim.test")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("matchType=domain", calls[0])
+        self.assertEqual([(c["rel"], c["kind"], c["timestamp"]) for c in got],
+                         [(f"{SHELL_DIR.lstrip('/')}/m.php", "shell", "20250301000000")])
+
+    def test_archived_shell_still_live(self):
+        site = FakeSite({"/": (200, HOME), f"{SHELL_DIR}/m.php": (200, PANEL)})
+        try:
+            s = Scanner(http=Http(timeout=3), schemes=("http",), reputation=self._rep(site.host, []))
+            r = s.scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "infected")
+        self.assertFalse(any(f.kind == "archived_shell" for f in r.findings))
+
+    def test_archived_shell_gone_uses_snapshot(self):
+        routes = {"/": (200, HOME)}
+        site = FakeSite(routes)
+        routes[f"/wb/20250301000000id_/http://{site.host}{SHELL_DIR}/m.php"] = (200, PANEL)
+        try:
+            s = Scanner(http=Http(timeout=3), schemes=("http",), reputation=self._rep(site.host, []))
+            with mock.patch("f35scan.scanner.WAYBACK_RAW", f"http://{site.host}/wb/{{ts}}id_/{{url}}"):
+                r = s.scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "suspicious")
+        f = [f for f in r.findings if f.kind == "archived_shell"]
+        self.assertEqual(len(f), 1)
+        self.assertIn("2025-03-01", f[0].detail)
+
+    def test_wayback_on_by_default_in_cli(self):
+        from f35scan import cli
+        with mock.patch.dict("os.environ", {}, clear=False) as env, \
+                mock.patch.object(Reputation, "prepare"), redirect_stdout(io.StringIO()):
+            env.pop("F35SCAN_WAYBACK", None)
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rep = cli._build_reputation(["a.test"], None)
+            self.assertTrue(rep.use_wayback)
+            self.assertIn("archive.org", err.getvalue())
+            env["F35SCAN_WAYBACK"] = "0"
+            with mock.patch("sys.stderr", io.StringIO()):
+                self.assertFalse(cli._build_reputation(["a.test"], None).use_wayback)
+
+    def test_wayback_retries_then_reports_failure(self):
+        calls = []
+
+        def fetch(method, url, headers=None, body=None, timeout=30.0):
+            calls.append(url)
+            return 503, None
+
+        rep = Reputation(wayback=True, wayback_per_minute=60000, fetch=fetch)
+        rep.wayback_retry_wait = 0
+        self.assertIsNone(rep.archived_urls("victim.test"))
+        self.assertEqual(len(calls), 4)  # first try + 3 retries
+        site = FakeSite({"/": (200, HOME)})
+        try:
+            r = Scanner(http=Http(timeout=3), schemes=("http",), reputation=rep).scan(site.host)
+        finally:
+            site.close()
+        self.assertEqual(r.verdict, "clean")
+        self.assertEqual([(f.severity, f.kind) for f in r.findings], [("info", "wayback")])

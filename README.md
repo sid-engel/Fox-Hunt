@@ -92,7 +92,8 @@ isn't a terminal or `NO_COLOR` is set.
 
 ## API keys (optional)
 
-Third-party lookups switch on when their key is set. To add keys:
+urlscan.io and the Wayback Machine are asked by default (no key needed); the
+other third-party lookups switch on when their key is set. To add keys:
 
 ```sh
 cp .env.example .env
@@ -111,6 +112,7 @@ shell take precedence.
 | `F35SCAN_GSB_KEY` | turns on Google Safe Browsing (**sends your target URLs to Google**) |
 | `F35SCAN_VT_KEY` | turns on VirusTotal (**sends your target domains to VirusTotal**) |
 | `F35SCAN_VT_RATE` | VirusTotal lookups per minute (default 4, the free tier) |
+| `F35SCAN_WAYBACK` | `0` turns off the Wayback Machine lookup, which is on by default (**sends your target domains to archive.org**) |
 
 Every run starts by printing which lookups are active and what they send.
 
@@ -118,7 +120,7 @@ Every run starts by printing which lookups are active and what they send.
 
 The shell lives under random folder names (e.g.
 `/wp-content/qwxmzpl/tnvbrke/hjdslao/m.php`), so a guessed path will usually
-miss it. Each domain gets four checks:
+miss it. Each domain gets these checks:
 
 1. **Direct URL**: any target with a path is fingerprinted as given.
 2. **Known names**: `m.php`, `f35.php`, `anonfox.php`, `ufox.php`, `fox.php` in
@@ -137,6 +139,24 @@ miss it. Each domain gets four checks:
    they're ignored. Contents are then checked: a file serving PHP source
    (`wp-slgnup.gz`, gzipped) or the `pwdyt` backdoor login (`wp-log1n.php`)
    proves malware is present.
+5. **Exposed PHP error logs**: `error_log`, `php_errorlog`,
+   `wp-content/debug.log` and the `error_log` files in `wp-content/`,
+   `wp-admin/` and `wp-includes/`. A readable log is reported as *info* (it
+   leaks server paths and should be removed). Logs print full file paths, so
+   they can name the panel's random folders: a shell file name three random
+   7-letter folders deep (`wp-content/qwxmzpl/tnvbrke/hjdslao/m.php`) proves
+   malware; other files in such folders, or the kit's other file names, are
+   suspicious. Every file named is then fingerprinted live, so a panel that's
+   still there is confirmed.
+6. **Wayback Machine** (on by default; `F35SCAN_WAYBACK=0` turns it off). One
+   query per domain asks archive.org for archived addresses on the site that
+   look like kit files: the kit's file names, or any file three 7-letter
+   folders deep. Each address (up to 50) is fingerprinted on the live site;
+   still there = INFECTED. If one no longer answers, the archived copy is
+   fetched from archive.org (up to 5 per domain): an archived F35 panel is
+   reported as *suspicious*, since the site was infected when it was archived
+   but may since have been cleaned. The archive is slow (often 20 s a query)
+   and sometimes busy; a failed lookup is retried 3 times, then noted as *info*.
 
 **Why "compromised" exists:** the panel sits under random folder names that
 differ on every site, so a scan of the bare domain usually can't reach it. When
@@ -144,7 +164,7 @@ the kit's other files are proven present, the verdict is *compromised*: the
 site is infected by this kit, and the panel has to be found in the server's
 files. Pass the panel URL as a target to confirm it directly.
 
-5. **Search spam** (~7 requests). The kit's
+7. **Search spam** (~7 requests). The kit's
    payoff is SEO spam, which has to be public to work, so this catches hacked
    sites even when every file has been renamed:
    * homepage and `robots.txt` fetched as a visitor and as Googlebot; spam
@@ -170,15 +190,17 @@ files. Pass the panel URL as a target to confirm it directly.
    Spam terms that are merely visible on a homepage are logged, not reported:
    they can be legitimate content.
 
-6. **Reputation lookups**:
+8. **Reputation lookups**:
 
    | Service | Runs when | Sends | Effect |
    |---|---|---|---|
    | urlscan.io | always | **nothing about your targets**: one global search for pages titled "F35 Manager", matched locally | a recorded panel URL is re-fetched live; still there = INFECTED |
    | Google Safe Browsing | `F35SCAN_GSB_KEY` set | every target's homepage URL, one batched call | listed = compromised |
    | VirusTotal | `F35SCAN_VT_KEY` set | every target domain | 3+ engines = suspicious; fewer = info only |
+   | Wayback Machine | always, unless `F35SCAN_WAYBACK=0` | every target domain | see check 6 |
 
-   These call the providers' APIs only, never your targets.
+   These call the providers' APIs only. The addresses they return are then
+   checked on your targets like any other.
 
 A response counts as the shell when it carries the page title
 `<host> - F35 Manager`, or two of: the `Uname/User/Php/Hdd/Cwd` info table,
@@ -231,7 +253,8 @@ Copies of the same shell were also at `images/<r>/<r>/<r>/anonfox.php`,
 ## Limits
 
 * **External only.** A shell in an unlisted, randomly named folder can't be
-  found from outside without its URL. With file access, run a file scanner
+  found from outside without its URL, unless an exposed error log or the
+  Wayback Machine gives that URL away. With file access, run a file scanner
   instead (see the top of this README); the hashes above and the loader's tail `-215104)))));` also make quick grep
   targets for this exact build.
 * **Clean means "nothing visible".** An infection that serves no spam and uses

@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass, field
 from html.parser import HTMLParser
 
 from . import fingerprints as fp
+from . import kitpaths
 from . import spam
 
 BROWSER_UA = (
@@ -81,6 +82,21 @@ IOC_PATHS = {
     "wp-content/mu-plugins/content-tools.php": "rogue mu-plugin",
 }
 ATTACKER_LOGINS = {"wpenginebot", "wphiddenbot", "whoadminknows"}
+
+# PHP error logs left readable on the web. They print full server paths, which
+# can name the kit's random folders.
+ERROR_LOGS = [
+    "error_log",
+    "php_errorlog",
+    "wp-content/debug.log",
+    "wp-content/error_log",
+    "wp-admin/error_log",
+    "wp-includes/error_log",
+]
+PHP_LOG_LINE = re.compile(rb"PHP (?:Warning|Notice|Fatal error|Parse error|Deprecated|Stack trace)")
+MAX_LEADS = 50  # kit-like paths from logs or the archive checked live, per scan
+MAX_SNAPSHOTS = 5  # archived copies fetched from the Wayback Machine, per scan
+WAYBACK_RAW = "https://web.archive.org/web/{ts}id_/{url}"
 AUTHOR_IDS = 12  # user IDs checked through /?author=N
 
 
@@ -327,8 +343,12 @@ class Scanner:
         else:
             self._log(1, "phase: directory-listing crawl skipped (--no-crawl)")
 
+        if self.reputation is not None and getattr(self.reputation, "use_wayback", False):
+            self._check_archive(base, host)
+
         if self.iocs:
             self._check_iocs(base)
+            self._check_error_logs(base)
         else:
             self._log(1, "phase: related indicators skipped (--no-iocs)")
 
@@ -561,6 +581,86 @@ class Scanner:
                 self._add("malware", "attacker_user", target,
                           f"known attacker login '{m.group(1)}' exists (user #{n}, via author archive)")
         self._parallel(author, range(1, AUTHOR_IDS + 1))
+
+    def _confirmed_at(self, url: str) -> bool:
+        with self._lock:
+            return any(f.url == url and f.severity == "confirmed" for f in self._res.findings)
+
+    def _check_archive(self, base: str, host: str) -> None:
+        """Addresses the Wayback Machine has seen on this site that look like
+        kit files: check each one live; for any that no longer answer as the
+        shell, fingerprint the archived copy."""
+        self._log(1, "phase: Wayback Machine lookup (archived kit-like addresses)")
+        leads = self.reputation.archived_urls(host)
+        if leads is None:
+            self._add("info", "wayback", "https://web.archive.org/",
+                      "Wayback Machine lookup failed (archive busy or down); archived addresses not checked")
+            return
+        leads = leads[:MAX_LEADS]
+        if not leads:
+            self._log(1, "wayback: nothing kit-like archived")
+            return
+        self._log(1, f"wayback: checking {len(leads)} archived address(es) live")
+        live = {c["rel"]: urllib.parse.urljoin(base, c["rel"]) for c in leads}
+        self._parallel(self._check_shell_url, list(dict.fromkeys(live.values())))
+
+        snaps = [c for c in leads if c["status"] == "200" and c["kind"] in ("shell", "kit", "name")
+                 and not self._confirmed_at(live[c["rel"]])][:MAX_SNAPSHOTS]
+
+        def snapshot(c):
+            r = self._get(WAYBACK_RAW.format(ts=c["timestamp"], url=c["url"]))
+            if not r or r.status != 200:
+                return
+            m = fp.match_body(r.body)
+            if not m.hit:
+                return
+            what = {"panel": "F35 Manager panel", "locked": "locked F35 Manager panel",
+                    "uploader": "F35 kit file uploader"}[m.kind]
+            ts = c["timestamp"]
+            self._add("suspicious", "archived_shell", live[c["rel"]],
+                      f"the Wayback Machine's copy from {ts[:4]}-{ts[4:6]}-{ts[6:8]} is the {what} "
+                      f"({r.url}); it no longer answers there, so it was removed or moved")
+        self._parallel(snapshot, snaps)
+
+    def _check_error_logs(self, base: str) -> None:
+        self._log(1, f"phase: exposed PHP error logs ({len(ERROR_LOGS)} paths)")
+        logs: list[tuple[str, bytes]] = []
+
+        def fetch(path):
+            url = urllib.parse.urljoin(base, path)
+            r = self._get(url)
+            if r and r.status == 200 and PHP_LOG_LINE.search(r.body) and not spam.looks_like_html(r.body):
+                logs.append((url, r.body))
+
+        self._parallel(fetch, ERROR_LOGS)
+        leads: dict[str, tuple[str, str, str]] = {}  # rel -> (kind, log url, server path)
+        for url, body in sorted(logs):
+            text = body.decode("utf-8", "replace")
+            paths = list(dict.fromkeys(kitpaths.FS_PATH.findall(text)))
+            self._add("info", "exposed_log", url,
+                      f"PHP error log readable by anyone ({len(body):,} B read, {len(paths)} file path(s)); "
+                      "it leaks server paths and should be deleted or blocked")
+            roots = kitpaths.doc_roots(paths)
+            for p in paths:
+                rel = kitpaths.site_relative(p, roots)
+                kind = kitpaths.classify(rel or p)
+                if kind and (rel or kind != "name") and (rel or p) not in leads:
+                    leads[rel or p] = (kind, url, p)
+        if not leads:
+            return
+        self._log(1, f"error logs name {len(leads)} kit-like file(s)")
+        severity = {"shell": "malware", "kit": "suspicious", "ioc": "suspicious"}
+        what = {"shell": "the kit's shell file", "kit": "a file in the kit's random folders",
+                "ioc": "one of the kit's files"}
+        to_check = []
+        for rel, (kind, log_url, path) in list(leads.items())[:MAX_LEADS]:
+            if kind in severity:
+                self._add(severity[kind], "log_kit_path", log_url, f"error log names {what[kind]}: {path}")
+            if rel != path and kind in ("shell", "kit", "name"):
+                to_check.append(urllib.parse.urljoin(base, rel))
+        if to_check:
+            self._log(1, f"checking {len(to_check)} file(s) named in error logs live")
+            self._parallel(self._check_shell_url, to_check)
 
     def _check_reputation(self, host: str) -> None:
         self._log(1, "phase: reputation lookups")

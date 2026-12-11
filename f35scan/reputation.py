@@ -1,14 +1,17 @@
-"""Optional third-party reputation lookups. Every provider is opt-in.
+"""Optional third-party reputation lookups. Keyed providers are opt-in.
 
-Privacy, per provider:
+Privacy, per provider (urlscan and wayback run by default):
 * urlscan  - one global search for pages titled "F35 Manager". Sends NO target
              domains; matching against your list happens locally.
 * safebrowsing - sends every target's homepage URL to Google (one batched call).
 * virustotal   - sends every target domain to VirusTotal (one call per domain,
              rate-limited; the free tier allows 4 a minute, 500 a day).
+* wayback  - sends every target domain to the Internet Archive (one call per
+             domain), asking which of its archived addresses look like kit files.
 
 Keys come from environment variables:
   F35SCAN_URLSCAN_KEY (optional, raises limits), F35SCAN_GSB_KEY, F35SCAN_VT_KEY
+The Wayback lookup needs no key; F35SCAN_WAYBACK=0 switches it off.
 """
 
 from __future__ import annotations
@@ -22,8 +25,20 @@ import urllib.request
 from dataclasses import dataclass, field
 
 from . import __version__
+from . import kitpaths
 
 UA = f"f35scan/{__version__}"
+
+CDX_API = "https://web.archive.org/cdx/search/cdx"
+# Server-side filter so only kit-like addresses come back: the kit's file
+# names anywhere, or any file three 7-letter folders deep.
+_CDX_FILTER = (
+    "original:.*(?:/(?:"
+    + "|".join(n.replace(".", r"\.") for n in kitpaths.SHELL_NAMES + kitpaths.IOC_NAMES)
+    + r")|/[a-z]{7}/[a-z]{7}/[a-z]{7}/[^/?]+).*"
+)
+WAYBACK_RETRIES = 3
+_KIND_ORDER = {"shell": 0, "kit": 1, "ioc": 2, "name": 3}
 
 
 @dataclass
@@ -81,6 +96,7 @@ class Reputation:
     def __init__(self, *, urlscan: bool = False, urlscan_key: str | None = None,
                  gsb_key: str | None = None, vt_key: str | None = None,
                  vt_per_minute: float = 4.0, urlscan_pages: int = 10,
+                 wayback: bool = False, wayback_per_minute: float = 15.0,
                  fetch=http_json, log=None):
         self.use_urlscan = urlscan
         self.urlscan_key = urlscan_key
@@ -90,13 +106,16 @@ class Reputation:
         self.fetch = fetch
         self.log = log or (lambda lvl, msg: None)
         self._vt_limit = RateLimiter(vt_per_minute)
+        self.use_wayback = wayback
+        self._wb_limit = RateLimiter(wayback_per_minute)
+        self.wayback_retry_wait = 10.0
         self._f35_seen: dict[str, list[dict]] = {}
         self._gsb: dict[str, list[str]] = {}
         self.notes: list[str] = []
 
     @property
     def enabled(self) -> bool:
-        return bool(self.use_urlscan or self.gsb_key or self.vt_key)
+        return bool(self.use_urlscan or self.gsb_key or self.vt_key or self.use_wayback)
 
     # -------------------------------------------------- batch steps (once per run)
 
@@ -204,3 +223,49 @@ class Reputation:
             return [RepFinding("info", "virustotal", f"https://www.virustotal.com/gui/domain/{_bare(host)}",
                                f"{mal} malicious / {sus} suspicious engine verdicts (below threshold of 3)")]
         return []
+
+    # -------------------------------------------------- Wayback Machine
+
+    def archived_urls(self, host: str) -> list[dict] | None:
+        """Addresses on this site the Wayback Machine has seen that look like kit
+        files, most telling first. Each: url (as archived), rel (path on the
+        site, with query), kind (see kitpaths.classify), timestamp (of a 200
+        capture when there is one) and status. None when the lookup failed."""
+        if not self.use_wayback:
+            return []
+        bare = _bare(host)
+        q = urllib.parse.urlencode({
+            "url": bare, "matchType": "domain", "output": "json", "limit": "2000",
+            "fl": "original,timestamp,statuscode", "filter": _CDX_FILTER,
+        })
+        for attempt in range(1 + WAYBACK_RETRIES):  # the archive is often busy (503/429) or times out
+            if attempt:
+                time.sleep(self.wayback_retry_wait * attempt)
+            self._wb_limit.wait()
+            status, data = self.fetch("GET", f"{CDX_API}?{q}", None, None, 60.0)
+            if status not in (0, 429, 502, 503, 504):
+                break
+        if status != 200:
+            self.log(1, f"wayback: lookup for {bare} failed (HTTP {status or 'timeout'})")
+            return None
+        rows = data if isinstance(data, list) else []
+        found: dict[str, dict] = {}
+        for row in rows[1:]:  # first row is the header
+            if not isinstance(row, list) or len(row) < 3:
+                continue
+            original, ts, code = (str(x) for x in row[:3])
+            parts = urllib.parse.urlsplit(original)
+            if _bare(parts.hostname or "") != bare:
+                continue  # another subdomain
+            rel = parts.path.lstrip("/") + (f"?{parts.query}" if parts.query else "")
+            kind = kitpaths.classify(parts.path)
+            if not kind:
+                continue
+            key = rel.lower()
+            seen = found.get(key)
+            if seen is None or (seen["status"] != "200" and code == "200"):
+                found[key] = {"url": original, "rel": rel, "kind": kind, "timestamp": ts, "status": code}
+        out = sorted(found.values(), key=lambda c: (_KIND_ORDER[c["kind"]], c["rel"]))
+        self.log(1, f"wayback: {len(rows[1:]) if rows else 0} archived kit-like address(es) for {bare}, "
+                    f"{len(out)} kept")
+        return out

@@ -64,8 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="External scan of domains for the AnonymousFox 'F35 Manager' web shell and the hack "
                     "it comes with, for sites you can't log into. Less reliable than scanning the server's "
                     "files: with file access, use a file scanner such as AMWScan "
-                    "(https://github.com/marcocesarato/PHP-Antimalware-Scanner). Third-party lookups switch on when "
-                    "their API key is in .env (see .env.example).",
+                    "(https://github.com/marcocesarato/PHP-Antimalware-Scanner). urlscan.io and the Wayback Machine "
+                    "are asked by default; other lookups switch on when their API key is in .env (see .env.example).",
     )
     p.add_argument("targets", nargs="*", help="domains or full URLs (a URL with a path is checked directly)")
     p.add_argument("-f", "--file", action="append", help="file with one target per line ('-' for stdin)")
@@ -87,12 +87,15 @@ def _build_reputation(targets, log) -> Reputation:
         gsb_key=os.environ.get("F35SCAN_GSB_KEY"),
         vt_key=os.environ.get("F35SCAN_VT_KEY"),
         vt_per_minute=vt_rate,
+        wayback=os.environ.get("F35SCAN_WAYBACK", "1").strip().lower() not in ("0", "false", "no", "off"),
         log=(lambda lvl, msg: log(lvl, "reputation", msg)) if log else None,
     )
     # Always say what leaves the machine.
     lines = ["urlscan.io (global F35 search; sends none of your domains)"]
     if rep.gsb_key:
         lines.append("Google Safe Browsing (sends your target URLs to Google)")
+    if rep.use_wayback:
+        lines.append("Wayback Machine (sends your target domains to archive.org; F35SCAN_WAYBACK=0 turns it off)")
     if rep.vt_key:
         mins = len(targets) / max(vt_rate, 0.01)
         lines.append(f"VirusTotal (sends your target domains; {vt_rate:g}/min, ~{mins:.0f} min for this run)")
