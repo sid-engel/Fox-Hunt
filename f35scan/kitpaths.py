@@ -37,6 +37,11 @@ _KIT = re.compile(
 # WordPress folders that show where the site's document root is in a server path.
 _WP_ANCHOR = re.compile(r"^(?P<root>/.*?)/(?:wp-content|wp-includes|wp-admin)/")
 
+# Kit-shaped addresses inside page text (links, scripts, printed errors).
+_KIT_IN_TEXT = re.compile(
+    r"(?<![\w-])(?:wp-content/(?:languages/|mu-plugins/)?|images/)[a-z]{7}/[a-z]{7}/[a-z]{7}/[\w.-]+\.(?:php|ini)"
+)
+
 # Server file paths as PHP prints them: "in /home/u/public_html/x/y.php on line 3".
 FS_PATH = re.compile(r"(/[\w.@~+-]+(?:/[\w.@~+-]+)+\.(?:php|gz|ini))")
 
@@ -77,3 +82,12 @@ def site_relative(path: str, roots: set[str]) -> str | None:
             return path[len(root) + 1:]
     m = _KIT.search(path)
     return m["rel"] if m else None
+
+
+def web_paths(text: str) -> list[str]:
+    """Site-relative kit-shaped paths mentioned in a page (shell or kit kinds only)."""
+    out = []
+    for m in _KIT_IN_TEXT.finditer(text):
+        if classify(m.group(0)) in ("shell", "kit"):
+            out.append(m.group(0))
+    return list(dict.fromkeys(out))

@@ -13,6 +13,7 @@ import time
 
 from . import __version__
 from .reputation import Reputation
+from .wpintegrity import WpIntegrity
 from .scanner import Http, Scanner, normalise_target
 
 def load_env(path: str | None = None) -> str | None:
@@ -41,6 +42,11 @@ def load_env(path: str | None = None) -> str | None:
     return None
 
 
+def env_on(name: str) -> bool:
+    """Default-on switch: off only when set to 0/false/no/off."""
+    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 COLOURS = {"infected": "\033[1;31m", "compromised": "\033[31m", "suspicious": "\033[1;33m", "clean": "\033[32m", "error": "\033[2m"}
 RESET = "\033[0m"
 
@@ -64,8 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="External scan of domains for the AnonymousFox 'F35 Manager' web shell and the hack "
                     "it comes with, for sites you can't log into. Less reliable than scanning the server's "
                     "files: with file access, use a file scanner such as AMWScan "
-                    "(https://github.com/marcocesarato/PHP-Antimalware-Scanner). urlscan.io and the Wayback Machine "
-                    "are asked by default; other lookups switch on when their API key is in .env (see .env.example).",
+                    "(https://github.com/marcocesarato/PHP-Antimalware-Scanner). urlscan.io, the Wayback Machine and "
+                    "Common Crawl are asked by default; other lookups switch on when their API key is in .env (see .env.example).",
     )
     p.add_argument("targets", nargs="*", help="domains or full URLs (a URL with a path is checked directly)")
     p.add_argument("-f", "--file", action="append", help="file with one target per line ('-' for stdin)")
@@ -87,7 +93,11 @@ def _build_reputation(targets, log) -> Reputation:
         gsb_key=os.environ.get("F35SCAN_GSB_KEY"),
         vt_key=os.environ.get("F35SCAN_VT_KEY"),
         vt_per_minute=vt_rate,
-        wayback=os.environ.get("F35SCAN_WAYBACK", "1").strip().lower() not in ("0", "false", "no", "off"),
+        wayback=env_on("F35SCAN_WAYBACK"),
+        urlscan_domains=env_on("F35SCAN_URLSCAN_DOMAINS"),
+        commoncrawl=env_on("F35SCAN_COMMONCRAWL"),
+        openphish=env_on("F35SCAN_OPENPHISH"),
+        internetdb=env_on("F35SCAN_INTERNETDB"),
         log=(lambda lvl, msg: log(lvl, "reputation", msg)) if log else None,
     )
     # Always say what leaves the machine.
@@ -96,6 +106,17 @@ def _build_reputation(targets, log) -> Reputation:
         lines.append("Google Safe Browsing (sends your target URLs to Google)")
     if rep.use_wayback:
         lines.append("Wayback Machine (sends your target domains to archive.org; F35SCAN_WAYBACK=0 turns it off)")
+    if rep.use_urlscan_domains:
+        lines.append("urlscan.io domain search (sends your target domains to urlscan.io; "
+                     "F35SCAN_URLSCAN_DOMAINS=0 turns it off)")
+    if rep.use_openphish:
+        lines.append("OpenPhish public feed (downloaded once; sends none of your domains)")
+    if rep.use_internetdb:
+        lines.append("Shodan InternetDB (sends your targets' server IP addresses; F35SCAN_INTERNETDB=0 turns it off)")
+    if env_on("F35SCAN_WP_CHECKSUMS"):
+        lines.append("wordpress.org checksums (sends WordPress and plugin version numbers, not your domains)")
+    if rep.use_commoncrawl:
+        lines.append("Common Crawl (sends your target domains to commoncrawl.org; F35SCAN_COMMONCRAWL=0 turns it off)")
     if rep.vt_key:
         mins = len(targets) / max(vt_rate, 0.01)
         lines.append(f"VirusTotal (sends your target domains; {vt_rate:g}/min, ~{mins:.0f} min for this run)")
@@ -128,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     scanner = Scanner(
         http=Http(timeout=10.0, verify_tls=False),  # hacked sites often have broken certs; nothing secret is sent
         reputation=_build_reputation(targets, log),
+        integrity=WpIntegrity() if env_on("F35SCAN_WP_CHECKSUMS") else None,
         log=log,
     )
     out = sys.stderr if to_stdout_json else sys.stdout

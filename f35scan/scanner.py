@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import copy
+import hashlib
 import json
 import re
 import secrets
@@ -33,6 +34,7 @@ from html.parser import HTMLParser
 from . import fingerprints as fp
 from . import kitpaths
 from . import spam
+from . import wpintegrity
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -97,6 +99,20 @@ PHP_LOG_LINE = re.compile(rb"PHP (?:Warning|Notice|Fatal error|Parse error|Depre
 MAX_LEADS = 50  # kit-like paths from logs or the archive checked live, per scan
 MAX_SNAPSHOTS = 5  # archived copies fetched from the Wayback Machine, per scan
 WAYBACK_RAW = "https://web.archive.org/web/{ts}id_/{url}"
+
+# WordPress file checksums: how many served files to compare.
+CORE_FILES_MAX = 8
+PLUGINS_MAX = 5
+PLUGIN_FILES_MAX = 3
+ALWAYS_CHECK = ("wp-includes/js/jquery/jquery.min.js", "wp-includes/js/jquery/jquery-migrate.min.js")
+_GENERATOR = re.compile(rb'<meta[^>]+name=["\']generator["\'][^>]+content=["\']WordPress (\d+\.\d+(?:\.\d+)?)', re.I)
+# Where WordPress gives its version away when the page's generator tag is removed.
+VERSION_LEAKS = (
+    ("feed/", re.compile(rb"<generator>https?://wordpress\.org/\?v=(\d+\.\d+(?:\.\d+)?)</generator>")),
+    ("wp-links-opml.php", re.compile(rb'generator="WordPress/(\d+\.\d+(?:\.\d+)?)"')),
+    ("readme.html", re.compile(rb"<br />\s*Version\s*(\d+\.\d+(?:\.\d+)?)", re.I)),
+)
+_ASSET = re.compile(rb'(?:src|href)=["\']([^"\'<>]+?\.(?:js|css)(?:\?[^"\'<>]*)?)["\']', re.I)
 AUTHOR_IDS = 12  # user IDs checked through /?author=N
 
 
@@ -261,6 +277,7 @@ class Scanner:
         iocs: bool = True,
         spam_checks: bool = True,
         reputation=None,
+        integrity=None,
         max_requests: int = 250,
         max_depth: int = 4,
         schemes: tuple[str, ...] = ("https", "http"),
@@ -276,6 +293,7 @@ class Scanner:
         self.iocs = iocs
         self.spam_checks = spam_checks
         self.reputation = reputation
+        self.integrity = integrity
         self.max_requests = max_requests
         self.max_depth = max_depth
         self.schemes = schemes
@@ -298,6 +316,9 @@ class Scanner:
         self._seen: set[str] = set()
         self._lock = threading.Lock()
         self._capped = False
+        self._host = host
+        self._harvest_fs: dict[str, str] = {}  # server path -> page that printed it
+        self._harvest_web: dict[str, str] = {}  # site path -> page that linked it
         started = time.monotonic()
         self._log(1, f"scan start (host {host})")
 
@@ -343,8 +364,8 @@ class Scanner:
         else:
             self._log(1, "phase: directory-listing crawl skipped (--no-crawl)")
 
-        if self.reputation is not None and getattr(self.reputation, "use_wayback", False):
-            self._check_archive(base, host)
+        if self.reputation is not None and getattr(self.reputation, "address_sources", False):
+            self._check_address_sources(base, host)
 
         if self.iocs:
             self._check_iocs(base)
@@ -356,6 +377,11 @@ class Scanner:
             self._check_spam(base, host)
         else:
             self._log(1, "phase: search-spam checks skipped (--no-spam)")
+
+        if self.integrity is not None:
+            self._check_integrity(base)
+
+        self._check_harvest(base)
 
         self._finalise(res)
         self._log(1, f"scan done: {res.verdict.upper()}, {len(res.findings)} finding(s), "
@@ -379,6 +405,8 @@ class Scanner:
             self._res.requests += 1
         t0 = time.monotonic()
         r = self.http.get(url, ua, referer) if referer else self.http.get(url, ua)
+        if r.body:
+            self._harvest(url, r)
         if self.log:
             ms = (time.monotonic() - t0) * 1000
             who = " [as Googlebot]" if ua == fp.CLOAK_UA else ""
@@ -586,26 +614,64 @@ class Scanner:
         with self._lock:
             return any(f.url == url and f.severity == "confirmed" for f in self._res.findings)
 
-    def _check_archive(self, base: str, host: str) -> None:
-        """Addresses the Wayback Machine has seen on this site that look like
-        kit files: check each one live; for any that no longer answer as the
-        shell, fingerprint the archived copy."""
-        self._log(1, "phase: Wayback Machine lookup (archived kit-like addresses)")
-        leads = self.reputation.archived_urls(host)
-        if leads is None:
-            self._add("info", "wayback", "https://web.archive.org/",
-                      "Wayback Machine lookup failed (archive busy or down); archived addresses not checked")
-            return
-        leads = leads[:MAX_LEADS]
+    def _check_address_sources(self, base: str, host: str) -> None:
+        """Addresses that the Wayback Machine, urlscan.io and Common Crawl have
+        seen on this site and that look like kit files: check each one live;
+        for any that no longer answer as the shell, fingerprint the Wayback
+        Machine's copy."""
+        rep = self.reputation
+        sources = [(name, fn) for name, on, fn in (
+            ("Wayback Machine", rep.use_wayback, rep.archived_urls),
+            ("urlscan.io domain search", rep.use_urlscan_domains, rep.urlscan_urls),
+            ("Common Crawl", rep.use_commoncrawl, rep.commoncrawl_urls),
+        ) if on]
+        self._log(1, f"phase: address lookups ({', '.join(n for n, _ in sources)})")
+        answers: dict[str, list[dict] | None] = {}
+
+        def ask(item):
+            name, fn = item
+            answers[name] = fn(host)
+
+        self._parallel(ask, sources)
+        merged: dict[str, dict] = {}
+        for name, _ in sources:
+            got = answers.get(name)
+            if got is None:
+                self._add("info", "address_lookup", base,
+                          f"{name} lookup failed (service busy or down); its addresses were not checked")
+                continue
+            for c in got:
+                key = c["rel"].lower()
+                have = merged.get(key)
+                if have is None:
+                    merged[key] = dict(c, sources={c["source"]}, snap=c if c["source"] == "wayback" else None)
+                    continue
+                have["sources"].add(c["source"])
+                have["titled"] = have["titled"] or c["titled"]
+                if c["source"] == "wayback" and have["snap"] is None:
+                    have["snap"] = c
+                if c["kind"] == "shell":
+                    have["kind"] = "shell"
+        leads = sorted(merged.values(), key=lambda c: ({"shell": 0, "kit": 1, "ioc": 2, "name": 3}[c["kind"]],
+                                                       c["rel"]))[:MAX_LEADS]
         if not leads:
-            self._log(1, "wayback: nothing kit-like archived")
+            self._log(1, "address lookups: nothing kit-like recorded")
             return
-        self._log(1, f"wayback: checking {len(leads)} archived address(es) live")
+        self._log(1, f"address lookups: checking {len(leads)} recorded address(es) live")
         live = {c["rel"]: urllib.parse.urljoin(base, c["rel"]) for c in leads}
         self._parallel(self._check_shell_url, list(dict.fromkeys(live.values())))
 
-        snaps = [c for c in leads if c["status"] == "200" and c["kind"] in ("shell", "kit", "name")
-                 and not self._confirmed_at(live[c["rel"]])][:MAX_SNAPSHOTS]
+        for c in leads:
+            if self._confirmed_at(live[c["rel"]]):
+                self._log(1, f"lead from {', '.join(sorted(c['sources']))} confirmed live: {live[c['rel']]}")
+            elif c["titled"]:
+                ts = c["timestamp"]
+                self._add("suspicious", "urlscan_f35", live[c["rel"]],
+                          f"urlscan.io recorded the F35 panel here on {ts[:4]}-{ts[4:6]}-{ts[6:8]}; "
+                          "it no longer answers, so it was removed or moved")
+
+        snaps = [c["snap"] for c in leads if c["snap"] and c["snap"]["status"] == "200"
+                 and c["kind"] in ("shell", "kit", "name") and not self._confirmed_at(live[c["rel"]])][:MAX_SNAPSHOTS]
 
         def snapshot(c):
             r = self._get(WAYBACK_RAW.format(ts=c["timestamp"], url=c["url"]))
@@ -621,6 +687,143 @@ class Scanner:
                       f"the Wayback Machine's copy from {ts[:4]}-{ts[4:6]}-{ts[6:8]} is the {what} "
                       f"({r.url}); it no longer answers there, so it was removed or moved")
         self._parallel(snapshot, snaps)
+
+    def _check_integrity(self, base: str) -> None:
+        """Compare the WordPress core and plugin JS/CSS the site serves with the
+        official files' checksums. A group (core, or one plugin) is judged only
+        when at least one of its files matches exactly, which proves the
+        version was read right."""
+        home = getattr(self, "_home", None)
+        body = home.body if home and home.status == 200 else b""
+        own = urllib.parse.urlsplit(base).hostname
+        core_refs: list[str] = []
+        plugins: dict[str, dict] = {}
+        for raw in _ASSET.findall(body):
+            u = urllib.parse.urljoin(base, raw.decode("utf-8", "replace").replace("&amp;", "&"))
+            parts = urllib.parse.urlsplit(u)
+            if parts.hostname != own:
+                continue
+            path = parts.path.lstrip("/")
+            ver = urllib.parse.parse_qs(parts.query).get("ver", [""])[0]
+            if path.startswith("wp-includes/"):
+                core_refs.append(path)
+            m = re.match(r"wp-content/plugins/([a-z0-9_-]+)/(.+)$", path)
+            if m and re.fullmatch(r"\d+(?:\.\d+){1,3}", ver):
+                p = plugins.setdefault(m[1], {"vers": {}, "paths": []})
+                p["vers"][ver] = p["vers"].get(ver, 0) + 1
+                if m[2] not in p["paths"]:
+                    p["paths"].append(m[2])
+
+        m = _GENERATOR.search(body)
+        for path, pattern in VERSION_LEAKS:
+            if m:
+                break
+            r = self._get(urllib.parse.urljoin(base, path))
+            m = pattern.search(r.body) if r and r.status == 200 else None
+        wp_ver = m.group(1).decode() if m else None
+        self._log(1, f"phase: WordPress file checksums (core {wp_ver or 'version unknown'}, "
+                     f"{len(plugins)} plugin(s) with versions)")
+
+        groups: list[tuple[tuple, list[str], dict]] = []
+        if wp_ver:
+            sums = self.integrity.core_sums(wp_ver)
+            if sums:
+                paths = [p for p in dict.fromkeys(core_refs + list(ALWAYS_CHECK)) if p in sums]
+                groups.append((("core", wp_ver), paths[:CORE_FILES_MAX], sums))
+            else:
+                self._log(1, f"no wordpress.org checksums for WordPress {wp_ver}")
+        for slug, p in list(plugins.items())[:PLUGINS_MAX]:
+            ver = max(p["vers"], key=p["vers"].get)
+            sums = self.integrity.plugin_sums(slug, ver)
+            if not sums:
+                continue  # not in the wordpress.org directory (premium), or the ver tag isn't the plugin version
+            paths = [x for x in p["paths"] if x in sums][:PLUGIN_FILES_MAX]
+            if paths:
+                groups.append((("plugin", slug, ver), paths, sums))
+
+        def check(group_item):
+            group, paths, sums = group_item
+            prefix = "" if group[0] == "core" else f"wp-content/plugins/{group[1]}/"
+            results = []
+            for path in paths:
+                r = self._get(urllib.parse.urljoin(base, prefix + path))
+                if r and r.status == 200 and r.body:
+                    results.append((path, r, hashlib.md5(r.body).hexdigest() in sums[path]))
+            label = f"WordPress {group[1]}" if group[0] == "core" else f"plugin {group[1]} {group[2]}"
+            if not any(ok for _, _, ok in results):
+                if results:
+                    self._log(1, f"{label}: no file matches its checksum; version unclear, not judged")
+                return
+            self._log(1, f"{label}: {sum(ok for _, _, ok in results)} of {len(results)} file(s) match "
+                         "wordpress.org's checksums")
+            for path, r, ok in results:
+                if ok:
+                    continue
+                url = urllib.parse.urljoin(base, prefix + path)
+                orig = self.integrity.original(group, path)
+                extra = wpintegrity.injected(r.body, orig) if orig else None
+                if extra:
+                    snippet = extra[:160].decode("utf-8", "replace").replace("\n", " ")
+                    self._add("malware", "modified_file", url,
+                              f"{label} file has code added to the official copy ({len(extra):,} B): {snippet}")
+                else:
+                    self._add("info", "modified_file", url,
+                              f"{label} file differs from the official copy (often an optimisation plugin "
+                              "or CDN rewriting it; worth a look)")
+
+        self._parallel(check, groups)
+
+    def _harvest(self, url: str, r: Response) -> None:
+        """Note kit-shaped paths in any page from the site: PHP errors shown on
+        the page print server paths; links and scripts can name kit folders."""
+        parts = urllib.parse.urlsplit(r.url or url)
+        if parts.hostname != urllib.parse.urlsplit(f"//{self._host}").hostname:
+            return  # third-party (e.g. archive.org copies)
+        if parts.path.lstrip("/") in ERROR_LOGS:
+            return  # read by the error-log check
+        text = r.body.decode("utf-8", "replace")
+        fs = kitpaths.FS_PATH.findall(text) if "/" in text else []
+        web = kitpaths.web_paths(text) if "/" in text else []
+        if not fs and not web:
+            return
+        with self._lock:
+            for p in fs:
+                self._harvest_fs.setdefault(p, url)
+            for p in web:
+                self._harvest_web.setdefault(p, url)
+
+    def _check_harvest(self, base: str) -> None:
+        with self._lock:
+            fs, web = dict(self._harvest_fs), dict(self._harvest_web)
+        if not fs and not web:
+            return
+        self._log(1, f"phase: paths seen in the site's own pages ({len(fs)} server path(s), "
+                     f"{len(web)} kit-shaped address(es))")
+        roots = kitpaths.doc_roots(list(fs))
+        leads: dict[str, tuple[str, str, str]] = {}  # site path -> (kind, page, as printed)
+        for p, page in fs.items():
+            rel = kitpaths.site_relative(p, roots)
+            kind = kitpaths.classify(rel or p)
+            if not kind or not rel:
+                continue
+            if urllib.parse.urlsplit(page).path.lstrip("/") == rel:
+                continue  # a file printing its own path: already judged by the check that fetched it
+            leads.setdefault(rel, (kind, page, p))
+        for rel, page in web.items():
+            leads.setdefault(rel, (kitpaths.classify(rel) or "kit", page, rel))
+        severity = {"shell": "malware", "kit": "suspicious", "ioc": "suspicious"}
+        what = {"shell": "the kit's shell file", "kit": "a file in the kit's random folders",
+                "ioc": "one of the kit's files"}
+        to_check = []
+        for rel, (kind, page, shown) in list(leads.items())[:MAX_LEADS]:
+            if kind in severity:
+                how = "shows a PHP error naming" if shown.startswith("/") and shown != rel else "references"
+                self._add(severity[kind], "page_kit_path", page, f"page {how} {what[kind]}: {shown}")
+            if kind in ("shell", "kit", "name"):
+                to_check.append(urllib.parse.urljoin(base, rel))
+        if to_check:
+            self._log(1, f"checking {len(to_check)} file(s) named in the site's pages live")
+            self._parallel(self._check_shell_url, to_check)
 
     def _check_error_logs(self, base: str) -> None:
         self._log(1, f"phase: exposed PHP error logs ({len(ERROR_LOGS)} paths)")

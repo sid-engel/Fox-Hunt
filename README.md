@@ -92,7 +92,8 @@ isn't a terminal or `NO_COLOR` is set.
 
 ## API keys (optional)
 
-urlscan.io and the Wayback Machine are asked by default (no key needed); the
+urlscan.io, the Wayback Machine, Common Crawl, OpenPhish, Shodan InternetDB and
+wordpress.org's checksums are used by default (no key needed); the
 other third-party lookups switch on when their key is set. To add keys:
 
 ```sh
@@ -113,6 +114,11 @@ shell take precedence.
 | `F35SCAN_VT_KEY` | turns on VirusTotal (**sends your target domains to VirusTotal**) |
 | `F35SCAN_VT_RATE` | VirusTotal lookups per minute (default 4, the free tier) |
 | `F35SCAN_WAYBACK` | `0` turns off the Wayback Machine lookup, which is on by default (**sends your target domains to archive.org**) |
+| `F35SCAN_URLSCAN_DOMAINS` | `0` turns off the urlscan.io domain search, which is on by default (**sends your target domains to urlscan.io**) |
+| `F35SCAN_COMMONCRAWL` | `0` turns off the Common Crawl lookup, which is on by default (**sends your target domains to commoncrawl.org**) |
+| `F35SCAN_OPENPHISH` | `0` turns off the OpenPhish feed (downloaded once, matched locally; sends nothing) |
+| `F35SCAN_INTERNETDB` | `0` turns off Shodan InternetDB, which is on by default (**sends your targets' server IP addresses to Shodan**) |
+| `F35SCAN_WP_CHECKSUMS` | `0` turns off the WordPress file checksums (sends version numbers and plugin names to wordpress.org, not your domains) |
 
 Every run starts by printing which lookups are active and what they send.
 
@@ -148,15 +154,42 @@ miss it. Each domain gets these checks:
    malware; other files in such folders, or the kit's other file names, are
    suspicious. Every file named is then fingerprinted live, so a panel that's
    still there is confirmed.
-6. **Wayback Machine** (on by default; `F35SCAN_WAYBACK=0` turns it off). One
-   query per domain asks archive.org for archived addresses on the site that
-   look like kit files: the kit's file names, or any file three 7-letter
-   folders deep. Each address (up to 50) is fingerprinted on the live site;
-   still there = INFECTED. If one no longer answers, the archived copy is
-   fetched from archive.org (up to 5 per domain): an archived F35 panel is
-   reported as *suspicious*, since the site was infected when it was archived
-   but may since have been cleaned. The archive is slow (often 20 s a query)
-   and sometimes busy; a failed lookup is retried 3 times, then noted as *info*.
+6. **Address lookups** (on by default, no keys). Three services that record
+   addresses they've seen are asked, once per domain, for addresses on the
+   site that look like kit files: the kit's file names, or any file three
+   7-letter folders deep.
+   * **Wayback Machine** (archive.org); `F35SCAN_WAYBACK=0` turns it off;
+   * **urlscan.io domain search**: scans other people ran of the site (the
+     last 30 days without a key), including any whose page title was
+     "F35 Manager"; `F35SCAN_URLSCAN_DOMAINS=0` turns it off;
+   * **Common Crawl**: the two newest crawls' address lists (up to 10,000
+     addresses each, filtered here); `F35SCAN_COMMONCRAWL=0` turns it off.
+
+   Each address (up to 50) is fingerprinted on the live site; still there =
+   INFECTED. If one no longer answers, the Wayback Machine's copy is fetched
+   (up to 5 per domain): an archived F35 panel is reported as *suspicious*,
+   since the site was infected then but may since have been cleaned. So is a
+   page urlscan.io recorded with the F35 title that's gone now. These services
+   are slow (often 20 s a query) and sometimes busy; a failed lookup is retried
+   3 times, then noted as *info*. Panels are rarely linked from anywhere, so
+   these sources only help when someone else already visited or reported one.
+7. **Paths in the site's own pages** (no extra requests). Every page the scan
+   fetches from the site is read for kit-shaped paths: PHP errors shown on the
+   page print full server paths, and links or scripts can name the kit's
+   folders. A shell file name three random folders deep proves malware; other
+   files there are suspicious; each one is fingerprinted live.
+8. **WordPress file checksums**. Hacks often inject code into the public
+   JavaScript WordPress serves (`wp-includes/js/jquery/jquery.min.js` is a
+   favourite). The scan reads the WordPress version (the page's generator tag,
+   or `feed/`, `wp-links-opml.php` or `readme.html` when that's hidden) and
+   the version of each plugin from its scripts' `?ver=`, then compares up to
+   8 core files and 3 files each for 5 plugins with the MD5s wordpress.org
+   publishes. A group is judged only when at least one of its files matches
+   exactly, which proves the version was read right. A file that is the
+   official one plus extra code is *malware*, with the added code shown as
+   text; any other difference is *info*, since optimisation plugins and CDNs
+   rewrite files. PHP can't be checked this way: the server runs it rather
+   than serving it.
 
 **Why "compromised" exists:** the panel sits under random folder names that
 differ on every site, so a scan of the bare domain usually can't reach it. When
@@ -164,7 +197,7 @@ the kit's other files are proven present, the verdict is *compromised*: the
 site is infected by this kit, and the panel has to be found in the server's
 files. Pass the panel URL as a target to confirm it directly.
 
-7. **Search spam** (~7 requests). The kit's
+9. **Search spam** (~7 requests). The kit's
    payoff is SEO spam, which has to be public to work, so this catches hacked
    sites even when every file has been renamed:
    * homepage and `robots.txt` fetched as a visitor and as Googlebot; spam
@@ -190,7 +223,7 @@ files. Pass the panel URL as a target to confirm it directly.
    Spam terms that are merely visible on a homepage are logged, not reported:
    they can be legitimate content.
 
-8. **Reputation lookups**:
+10. **Reputation lookups**:
 
    | Service | Runs when | Sends | Effect |
    |---|---|---|---|
@@ -198,6 +231,11 @@ files. Pass the panel URL as a target to confirm it directly.
    | Google Safe Browsing | `F35SCAN_GSB_KEY` set | every target's homepage URL, one batched call | listed = compromised |
    | VirusTotal | `F35SCAN_VT_KEY` set | every target domain | 3+ engines = suspicious; fewer = info only |
    | Wayback Machine | always, unless `F35SCAN_WAYBACK=0` | every target domain | see check 6 |
+   | urlscan.io domain search | always, unless `F35SCAN_URLSCAN_DOMAINS=0` | every target domain | see check 6 |
+   | Common Crawl | always, unless `F35SCAN_COMMONCRAWL=0` | every target domain | see check 6 |
+   | OpenPhish | always, unless `F35SCAN_OPENPHISH=0` | **nothing**: its public feed is downloaded once and matched locally | listed as hosting phishing = compromised |
+   | Shodan InternetDB | always, unless `F35SCAN_INTERNETDB=0` | each target's server IP address | open ports and known vulnerabilities, *info* only; skipped behind a CDN, where the IP isn't the real server |
+   | wordpress.org | always, unless `F35SCAN_WP_CHECKSUMS=0` | WordPress and plugin version numbers and plugin names | see check 8 |
 
    These call the providers' APIs only. The addresses they return are then
    checked on your targets like any other.
@@ -253,8 +291,9 @@ Copies of the same shell were also at `images/<r>/<r>/<r>/anonfox.php`,
 ## Limits
 
 * **External only.** A shell in an unlisted, randomly named folder can't be
-  found from outside without its URL, unless an exposed error log or the
-  Wayback Machine gives that URL away. With file access, run a file scanner
+  found from outside without its URL, unless an exposed error log, a PHP
+  error on a page, or a service that recorded it (Wayback Machine, urlscan.io,
+  Common Crawl) gives that URL away. With file access, run a file scanner
   instead (see the top of this README); the hashes above and the loader's tail `-215104)))));` also make quick grep
   targets for this exact build.
 * **Clean means "nothing visible".** An infection that serves no spam and uses
