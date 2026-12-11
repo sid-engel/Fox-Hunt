@@ -18,6 +18,25 @@ never clicks panel actions. Python 3.10+, standard library only.
 
 > Scan only domains you own or are authorized to assess.
 
+## Why we built it
+
+In late 2026 a small professional firm asked us to look at a WordPress site
+that was acting strangely. It had been compromised in two stages. In August,
+an outdated slider plugin and premium add-ons that hadn't been updated let
+attackers create admin accounts. In November, after PHP2Shell
+(CVE-2026-109618 / CVE-2026-109619) went public, they used the AnonymousFox
+kit to plant password-less "F35 Manager" shells under random folder names.
+They also took over the admin accounts and added hidden plugins that put
+themselves back after removal. The site ended up with about 9,400 spam pages
+that only Google could see. Every backup the host kept was already infected,
+and antivirus missed a live shell when we tested it.
+
+We decoded the kit without running it and turned its fingerprints into this
+scanner, so other site owners can check from the outside whether they've been
+hit. In a first run across 500 sites, it flagged 4 as compromised.
+
+**Full breakdown:** [PHP2Shell and WordPress: What One Hacked Site Taught Us](https://engeltech.us/php2shell-wordpress-hack/)
+
 ## Try it in your browser: [foxhunt.engeltech.us](https://foxhunt.engeltech.us)
 
 No install needed. **[Fox Hunt](https://foxhunt.engeltech.us)** is a free,
