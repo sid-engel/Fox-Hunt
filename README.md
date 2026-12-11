@@ -74,7 +74,7 @@ pip install . && f35scan example.com                    # optional install
 |---|---|
 | `-f FILE` | read targets from a file, one per line (`-` for stdin) |
 | `-o FILE` | save results; `.json` or `.csv` by extension (`-` for JSON on stdout) |
-| `-w N` | domains scanned at once (default 4) |
+| `-w N` | with `-f`: domains scanned at once (default 4, each sending up to 6 requests at once). Without `-f` the scan is sequential: one domain, one request at a time, so a `-vv` log reads in order |
 | `-q` | only print domains with findings |
 | `-v` / `-vv` | show each step live / also every request (to stderr; `2> scan.log` keeps it) |
 

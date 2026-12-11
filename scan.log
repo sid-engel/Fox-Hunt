@@ -1,0 +1,306 @@
+20:00:40.711 [-] 100 target(s); 4 domain(s) at once
+f35scan: lookups: urlscan.io (global F35 search; sends none of your domains); Wayback Machine (sends your target domains to archive.org; F35SCAN_WAYBACK=0 turns it off); urlscan.io domain search (sends your target domains to urlscan.io; F35SCAN_URLSCAN_DOMAINS=0 turns it off); OpenPhish public feed (downloaded once; sends none of your domains); Shodan InternetDB (sends your targets' server IP addresses; F35SCAN_INTERNETDB=0 turns it off); wordpress.org checksums (sends WordPress and plugin version numbers, not your domains); Common Crawl (sends your target domains to commoncrawl.org; F35SCAN_COMMONCRAWL=0 turns it off)
+20:00:46.589 [reputation] urlscan: 0 public scans of F35 panels, on 0 domain(s)
+20:00:46.645 [reputation] openphish: 300 phishing URLs on 270 host(s)
+20:00:46.648 [vetreriabazzanese.com] scan start (host vetreriabazzanese.com)
+20:00:46.648 [vetreriabazzanese.com] phase: reputation lookups
+20:00:46.648 [vetreriaciri.com] scan start (host vetreriaciri.com)
+20:00:46.648 [vetreriaciri.com] phase: reputation lookups
+20:00:46.649 [vetreriacuginigianotti.com] scan start (host vetreriacuginigianotti.com)
+20:00:46.649 [vetreriacuginigianotti.com] phase: reputation lookups
+20:00:46.650 [vetreriadaddato.com] scan start (host vetreriadaddato.com)
+20:00:46.651 [vetreriadaddato.com] phase: reputation lookups
+20:00:46.684 [vetreriaciri.com] FOUND [info] internetdb: https://internetdb.shodan.io/217.64.202.154 (server 217.64.202.154: open ports 21, 22, 25, 53, 80, 110, 143, 443, 465, 587, 993, 995, 8443; 8 known vulnerabilities by software version (CVE-2007-3205, CVE-2013-2220, CVE-2022-4900, CVE-2024-25117, CVE-2024-3566, ...))
+20:00:46.684 [vetreriaciri.com] trying https://vetreriaciri.com/
+20:00:47.236 [vetreriaciri.com] GET https://vetreriaciri.com/ -> 301 (344 B, 552 ms) -> Location https://www.vetreriaciri.com/
+20:00:47.236 [vetreriaciri.com] base URL: https://vetreriaciri.com/
+20:00:47.236 [vetreriaciri.com] phase: known-name probe (60 URLs: 5 names x 12 folders)
+20:00:47.680 [vetreriabazzanese.com] FOUND [info] internetdb: https://internetdb.shodan.io/62.149.128.160 (server 62.149.128.160: open ports 25, 80, 110, 995)
+20:00:47.680 [vetreriabazzanese.com] trying https://vetreriabazzanese.com/
+20:00:47.789 [vetreriaciri.com] GET https://vetreriaciri.com/ufox.php -> 301 (352 B, 550 ms) -> Location https://www.vetreriaciri.com/ufox.php
+20:00:47.791 [vetreriaciri.com] GET https://vetreriaciri.com/fox.php -> 301 (351 B, 552 ms) -> Location https://www.vetreriaciri.com/fox.php
+20:00:47.793 [vetreriaciri.com] GET https://vetreriaciri.com/f35.php -> 301 (351 B, 556 ms) -> Location https://www.vetreriaciri.com/f35.php
+20:00:47.793 [vetreriaciri.com] GET https://vetreriaciri.com/anonfox.php -> 301 (355 B, 555 ms) -> Location https://www.vetreriaciri.com/anonfox.php
+20:00:47.794 [vetreriaciri.com] GET https://vetreriaciri.com/m.php -> 301 (349 B, 557 ms) -> Location https://www.vetreriaciri.com/m.php
+20:00:47.803 [vetreriaciri.com] GET https://vetreriaciri.com/images/m.php -> 301 (356 B, 563 ms) -> Location https://www.vetreriaciri.com/images/m.php
+20:00:48.335 [vetreriaciri.com] GET https://vetreriaciri.com/images/ufox.php -> 301 (359 B, 542 ms) -> Location https://www.vetreriaciri.com/images/ufox.php
+20:00:48.338 [vetreriaciri.com] GET https://vetreriaciri.com/images/anonfox.php -> 301 (362 B, 546 ms) -> Location https://www.vetreriaciri.com/images/anonfox.php
+20:00:48.341 [vetreriaciri.com] GET https://vetreriaciri.com/images/f35.php -> 301 (358 B, 552 ms) -> Location https://www.vetreriaciri.com/images/f35.php
+20:00:48.342 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/m.php -> 301 (360 B, 548 ms) -> Location https://www.vetreriaciri.com/wp-content/m.php
+20:00:48.350 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/f35.php -> 301 (362 B, 547 ms) -> Location https://www.vetreriaciri.com/wp-content/f35.php
+20:00:48.367 [vetreriaciri.com] GET https://vetreriaciri.com/images/fox.php -> 301 (358 B, 573 ms) -> Location https://www.vetreriaciri.com/images/fox.php
+20:00:48.682 [vetreriacuginigianotti.com] FOUND [info] internetdb: https://internetdb.shodan.io/89.46.104.13 (server 89.46.104.13: open ports 80, 443, 2222)
+20:00:48.682 [vetreriacuginigianotti.com] trying https://vetreriacuginigianotti.com/
+20:00:48.876 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/ufox.php -> 301 (363 B, 539 ms) -> Location https://www.vetreriaciri.com/wp-content/ufox.php
+20:00:48.882 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/anonfox.php -> 301 (366 B, 547 ms) -> Location https://www.vetreriaciri.com/wp-content/anonfox.php
+20:00:48.889 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/fox.php -> 301 (362 B, 548 ms) -> Location https://www.vetreriaciri.com/wp-content/fox.php
+20:00:48.890 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/uploads/m.php -> 301 (368 B, 548 ms) -> Location https://www.vetreriaciri.com/wp-content/uploads/m.php
+20:00:48.901 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/uploads/f35.php -> 301 (370 B, 551 ms) -> Location https://www.vetreriaciri.com/wp-content/uploads/f35.php
+20:00:48.937 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/uploads/anonfox.php -> 301 (374 B, 570 ms) -> Location https://www.vetreriaciri.com/wp-content/uploads/anonfox.php
+20:00:49.258 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/ -> 301 (168 B, 576 ms) -> Location https://www.vetreriacuginigianotti.com/
+20:00:49.258 [vetreriacuginigianotti.com] base URL: https://vetreriacuginigianotti.com/
+20:00:49.259 [vetreriacuginigianotti.com] phase: known-name probe (60 URLs: 5 names x 12 folders)
+20:00:49.414 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/uploads/ufox.php -> 301 (371 B, 537 ms) -> Location https://www.vetreriaciri.com/wp-content/uploads/ufox.php
+20:00:49.430 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/plugins/m.php -> 301 (368 B, 541 ms) -> Location https://www.vetreriaciri.com/wp-content/plugins/m.php
+20:00:49.432 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/uploads/fox.php -> 301 (370 B, 550 ms) -> Location https://www.vetreriaciri.com/wp-content/uploads/fox.php
+20:00:49.441 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/plugins/f35.php -> 301 (370 B, 550 ms) -> Location https://www.vetreriaciri.com/wp-content/plugins/f35.php
+20:00:49.447 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/plugins/anonfox.php -> 301 (374 B, 546 ms) -> Location https://www.vetreriaciri.com/wp-content/plugins/anonfox.php
+20:00:49.475 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/plugins/ufox.php -> 301 (371 B, 539 ms) -> Location https://www.vetreriaciri.com/wp-content/plugins/ufox.php
+20:00:49.681 [vetreriadaddato.com] FOUND [info] internetdb: https://internetdb.shodan.io/35.214.216.218 (server 35.214.216.218: open ports 18765)
+20:00:49.682 [vetreriadaddato.com] trying https://vetreriadaddato.com/
+20:00:49.810 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/ufox.php -> 301 (168 B, 549 ms) -> Location https://www.vetreriacuginigianotti.com/ufox.php
+20:00:49.821 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/images/m.php -> 301 (168 B, 559 ms) -> Location https://www.vetreriacuginigianotti.com/images/m.php
+20:00:49.823 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/anonfox.php -> 301 (168 B, 563 ms) -> Location https://www.vetreriacuginigianotti.com/anonfox.php
+20:00:49.826 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/fox.php -> 301 (168 B, 565 ms) -> Location https://www.vetreriacuginigianotti.com/fox.php
+20:00:49.827 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/m.php -> 301 (168 B, 568 ms) -> Location https://www.vetreriacuginigianotti.com/m.php
+20:00:49.830 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/f35.php -> 301 (168 B, 570 ms) -> Location https://www.vetreriacuginigianotti.com/f35.php
+20:00:49.963 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/plugins/fox.php -> 301 (370 B, 549 ms) -> Location https://www.vetreriaciri.com/wp-content/plugins/fox.php
+20:00:49.981 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/themes/f35.php -> 301 (369 B, 548 ms) -> Location https://www.vetreriaciri.com/wp-content/themes/f35.php
+20:00:49.982 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/themes/m.php -> 301 (367 B, 552 ms) -> Location https://www.vetreriaciri.com/wp-content/themes/m.php
+20:00:49.990 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/themes/anonfox.php -> 301 (373 B, 549 ms) -> Location https://www.vetreriaciri.com/wp-content/themes/anonfox.php
+20:00:50.021 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/themes/ufox.php -> 301 (370 B, 575 ms) -> Location https://www.vetreriaciri.com/wp-content/themes/ufox.php
+20:00:50.024 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/themes/fox.php -> 301 (369 B, 549 ms) -> Location https://www.vetreriaciri.com/wp-content/themes/fox.php
+20:00:50.173 [vetreriadaddato.com] GET https://vetreriadaddato.com/ -> failed: RemoteDisconnected: Remote end closed connection without response (491 ms)
+20:00:50.173 [vetreriadaddato.com] trying http://vetreriadaddato.com/
+20:00:50.351 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/images/f35.php -> 301 (168 B, 541 ms) -> Location https://www.vetreriacuginigianotti.com/images/f35.php
+20:00:50.370 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/m.php -> 301 (168 B, 543 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/m.php
+20:00:50.376 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/images/fox.php -> 301 (168 B, 549 ms) -> Location https://www.vetreriacuginigianotti.com/images/fox.php
+20:00:50.376 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/images/ufox.php -> 301 (168 B, 553 ms) -> Location https://www.vetreriacuginigianotti.com/images/ufox.php
+20:00:50.379 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/f35.php -> 301 (168 B, 550 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/f35.php
+20:00:50.382 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/images/anonfox.php -> 301 (168 B, 560 ms) -> Location https://www.vetreriacuginigianotti.com/images/anonfox.php
+20:00:50.495 [vetreriadaddato.com] GET http://vetreriadaddato.com/ -> failed: RemoteDisconnected: Remote end closed connection without response (322 ms)
+20:00:50.495 [vetreriadaddato.com] unreachable: https: RemoteDisconnected: Remote end closed connection without response; http: RemoteDisconnected: Remote end closed connection without response
+20:00:50.495 [vetreriagalbusera.com] scan start (host vetreriagalbusera.com)
+20:00:50.495 [vetreriagalbusera.com] phase: reputation lookups
+20:00:50.521 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/languages/m.php -> 301 (370 B, 558 ms) -> Location https://www.vetreriaciri.com/wp-content/languages/m.php
+20:00:50.533 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/languages/f35.php -> 301 (372 B, 552 ms) -> Location https://www.vetreriaciri.com/wp-content/languages/f35.php
+20:00:50.536 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/languages/ufox.php -> 301 (373 B, 546 ms) -> Location https://www.vetreriaciri.com/wp-content/languages/ufox.php
+20:00:50.559 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/languages/anonfox.php -> 301 (376 B, 577 ms) -> Location https://www.vetreriaciri.com/wp-content/languages/anonfox.php
+20:00:50.564 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/mu-plugins/m.php -> 301 (371 B, 539 ms) -> Location https://www.vetreriaciri.com/wp-content/mu-plugins/m.php
+20:00:50.569 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/languages/fox.php -> 301 (372 B, 548 ms) -> Location https://www.vetreriaciri.com/wp-content/languages/fox.php
+20:00:50.683 [vetreriagalbusera.com] FOUND [info] internetdb: https://internetdb.shodan.io/35.214.164.4 (server 35.214.164.4: open ports 80, 443)
+20:00:50.683 [vetreriagalbusera.com] trying https://vetreriagalbusera.com/
+20:00:50.903 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/anonfox.php -> 301 (168 B, 551 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/anonfox.php
+20:00:50.921 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/ufox.php -> 301 (168 B, 552 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/ufox.php
+20:00:50.926 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/uploads/m.php -> 301 (168 B, 549 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/uploads/m.php
+20:00:50.930 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/uploads/f35.php -> 301 (168 B, 550 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/uploads/f35.php
+20:00:50.937 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/fox.php -> 301 (168 B, 561 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/fox.php
+20:00:50.938 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/uploads/anonfox.php -> 301 (168 B, 556 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/uploads/anonfox.php
+20:00:51.073 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/mu-plugins/f35.php -> 301 (373 B, 552 ms) -> Location https://www.vetreriaciri.com/wp-content/mu-plugins/f35.php
+20:00:51.084 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/mu-plugins/anonfox.php -> 301 (377 B, 551 ms) -> Location https://www.vetreriaciri.com/wp-content/mu-plugins/anonfox.php
+20:00:51.086 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/mu-plugins/ufox.php -> 301 (374 B, 550 ms) -> Location https://www.vetreriaciri.com/wp-content/mu-plugins/ufox.php
+20:00:51.107 [vetreriaciri.com] GET https://vetreriaciri.com/wp-includes/f35.php -> 301 (363 B, 537 ms) -> Location https://www.vetreriaciri.com/wp-includes/f35.php
+20:00:51.109 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/mu-plugins/fox.php -> 301 (373 B, 550 ms) -> Location https://www.vetreriaciri.com/wp-content/mu-plugins/fox.php
+20:00:51.136 [vetreriaciri.com] GET https://vetreriaciri.com/wp-includes/m.php -> 301 (361 B, 572 ms) -> Location https://www.vetreriaciri.com/wp-includes/m.php
+20:00:51.178 [vetreriagalbusera.com] GET https://vetreriagalbusera.com/ -> failed: RemoteDisconnected: Remote end closed connection without response (496 ms)
+20:00:51.178 [vetreriagalbusera.com] trying http://vetreriagalbusera.com/
+20:00:51.461 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/uploads/fox.php -> 301 (168 B, 539 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/uploads/fox.php
+20:00:51.463 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/uploads/ufox.php -> 301 (168 B, 560 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/uploads/ufox.php
+20:00:51.475 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/plugins/m.php -> 301 (168 B, 549 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/plugins/m.php
+20:00:51.481 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/plugins/f35.php -> 301 (168 B, 551 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/plugins/f35.php
+20:00:51.482 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/plugins/ufox.php -> 301 (168 B, 544 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/plugins/ufox.php
+20:00:51.487 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/plugins/anonfox.php -> 301 (168 B, 550 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/plugins/anonfox.php
+20:00:51.507 [vetreriagalbusera.com] GET http://vetreriagalbusera.com/ -> failed: RemoteDisconnected: Remote end closed connection without response (329 ms)
+20:00:51.507 [vetreriagalbusera.com] unreachable: https: RemoteDisconnected: Remote end closed connection without response; http: RemoteDisconnected: Remote end closed connection without response
+20:00:51.507 [vetreriaindustriale.com] scan start (host vetreriaindustriale.com)
+20:00:51.508 [vetreriaindustriale.com] phase: reputation lookups
+20:00:51.635 [vetreriaciri.com] GET https://vetreriaciri.com/wp-includes/ufox.php -> 301 (364 B, 550 ms) -> Location https://www.vetreriaciri.com/wp-includes/ufox.php
+20:00:51.635 [vetreriaciri.com] GET https://vetreriaciri.com/wp-includes/fox.php -> 301 (363 B, 549 ms) -> Location https://www.vetreriaciri.com/wp-includes/fox.php
+20:00:51.660 [vetreriaciri.com] GET https://vetreriaciri.com/wp-admin/m.php -> 301 (358 B, 553 ms) -> Location https://www.vetreriaciri.com/wp-admin/m.php
+20:00:51.676 [vetreriaindustriale.com] FOUND [info] internetdb: https://internetdb.shodan.io/85.215.232.53 (server 85.215.232.53: open ports 21, 25, 53, 80, 110, 143, 443, 465, 993, 995)
+20:00:51.676 [vetreriaindustriale.com] trying https://vetreriaindustriale.com/
+20:00:51.706 [vetreriaciri.com] GET https://vetreriaciri.com/wp-admin/anonfox.php -> 301 (364 B, 570 ms) -> Location https://www.vetreriaciri.com/wp-admin/anonfox.php
+20:00:52.008 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/themes/m.php -> 301 (168 B, 545 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/themes/m.php
+20:00:52.032 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/themes/anonfox.php -> 301 (168 B, 551 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/themes/anonfox.php
+20:00:52.034 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/plugins/fox.php -> 301 (168 B, 573 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/plugins/fox.php
+20:00:52.052 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/themes/ufox.php -> 301 (168 B, 570 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/themes/ufox.php
+20:00:52.058 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/themes/f35.php -> 301 (168 B, 583 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/themes/f35.php
+20:00:52.065 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/themes/fox.php -> 301 (168 B, 577 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/themes/fox.php
+20:00:52.186 [vetreriaciri.com] GET https://vetreriaciri.com/wp-admin/ufox.php -> 301 (361 B, 551 ms) -> Location https://www.vetreriaciri.com/wp-admin/ufox.php
+20:00:52.196 [vetreriaciri.com] GET https://vetreriaciri.com/wp-admin/fox.php -> 301 (360 B, 560 ms) -> Location https://www.vetreriaciri.com/wp-admin/fox.php
+20:00:52.213 [vetreriaciri.com] GET https://vetreriaciri.com/cgi-bin/m.php -> 301 (357 B, 553 ms) -> Location https://www.vetreriaciri.com/cgi-bin/m.php
+20:00:52.253 [vetreriaciri.com] GET https://vetreriaciri.com/cgi-bin/f35.php -> 301 (359 B, 547 ms) -> Location https://www.vetreriaciri.com/cgi-bin/f35.php
+20:00:52.423 [vetreriaciri.com] GET https://vetreriaciri.com/wp-admin/f35.php -> 301 (360 B, 1314 ms) -> Location https://www.vetreriaciri.com/wp-admin/f35.php
+20:00:52.472 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/ -> 200 (5,364 B, 796 ms)
+20:00:52.472 [vetreriaindustriale.com] base URL: https://vetreriaindustriale.com/
+20:00:52.473 [vetreriaindustriale.com] phase: known-name probe (60 URLs: 5 names x 12 folders)
+20:00:52.559 [vetreriaciri.com] GET https://vetreriaciri.com/wp-includes/anonfox.php -> 301 (367 B, 1486 ms) -> Location https://www.vetreriaciri.com/wp-includes/anonfox.php
+20:00:52.561 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/languages/m.php -> 301 (168 B, 553 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/languages/m.php
+20:00:52.607 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/languages/anonfox.php -> 301 (168 B, 573 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/languages/anonfox.php
+20:00:52.613 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/languages/ufox.php -> 301 (168 B, 561 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/languages/ufox.php
+20:00:52.616 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/languages/f35.php -> 301 (168 B, 584 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/languages/f35.php
+20:00:52.617 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/languages/fox.php -> 301 (168 B, 559 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/languages/fox.php
+20:00:52.619 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/mu-plugins/m.php -> 301 (168 B, 554 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/mu-plugins/m.php
+20:00:52.760 [vetreriaciri.com] GET https://vetreriaciri.com/cgi-bin/anonfox.php -> 301 (363 B, 574 ms) -> Location https://www.vetreriaciri.com/cgi-bin/anonfox.php
+20:00:52.772 [vetreriaciri.com] GET https://vetreriaciri.com/cgi-bin/ufox.php -> 301 (360 B, 576 ms) -> Location https://www.vetreriaciri.com/cgi-bin/ufox.php
+20:00:52.786 [vetreriaciri.com] GET https://vetreriaciri.com/cgi-bin/fox.php -> 301 (359 B, 573 ms) -> Location https://www.vetreriaciri.com/cgi-bin/fox.php
+20:00:52.814 [vetreriaciri.com] GET https://vetreriaciri.com/.well-known/m.php -> 301 (361 B, 561 ms) -> Location https://www.vetreriaciri.com/.well-known/m.php
+20:00:52.976 [vetreriaciri.com] GET https://vetreriaciri.com/.well-known/f35.php -> 301 (363 B, 554 ms) -> Location https://www.vetreriaciri.com/.well-known/f35.php
+20:00:53.014 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/m.php -> 404 (1,033 B, 541 ms)
+20:00:53.015 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/ufox.php -> 404 (1,033 B, 540 ms)
+20:00:53.016 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/anonfox.php -> 404 (1,033 B, 542 ms)
+20:00:53.017 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/f35.php -> 404 (1,033 B, 544 ms)
+20:00:53.018 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/images/m.php -> 404 (1,033 B, 542 ms)
+20:00:53.019 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/fox.php -> 404 (1,033 B, 544 ms)
+20:00:53.104 [vetreriaciri.com] GET https://vetreriaciri.com/.well-known/anonfox.php -> 301 (367 B, 545 ms) -> Location https://www.vetreriaciri.com/.well-known/anonfox.php
+20:00:53.113 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/mu-plugins/f35.php -> 301 (168 B, 552 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/mu-plugins/f35.php
+20:00:53.155 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/mu-plugins/anonfox.php -> 301 (168 B, 548 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/mu-plugins/anonfox.php
+20:00:53.159 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/mu-plugins/ufox.php -> 301 (168 B, 545 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/mu-plugins/ufox.php
+20:00:53.179 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/mu-plugins/fox.php -> 301 (168 B, 563 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/mu-plugins/fox.php
+20:00:53.187 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-includes/m.php -> 301 (168 B, 569 ms) -> Location https://www.vetreriacuginigianotti.com/wp-includes/m.php
+20:00:53.195 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-includes/f35.php -> 301 (168 B, 576 ms) -> Location https://www.vetreriacuginigianotti.com/wp-includes/f35.php
+20:00:53.308 [vetreriaciri.com] GET https://vetreriaciri.com/.well-known/ufox.php -> 301 (364 B, 548 ms) -> Location https://www.vetreriaciri.com/.well-known/ufox.php
+20:00:53.323 [vetreriaciri.com] GET https://vetreriaciri.com/.well-known/fox.php -> 301 (363 B, 550 ms) -> Location https://www.vetreriaciri.com/.well-known/fox.php
+20:00:53.324 [vetreriaciri.com] known-name probe done: 0 finding(s)
+20:00:53.324 [vetreriaciri.com] phase: directory-listing crawl (6 start folders, max depth 4)
+20:00:53.545 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/images/f35.php -> 404 (1,033 B, 531 ms)
+20:00:53.546 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/f35.php -> 404 (1,033 B, 527 ms)
+20:00:53.550 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/images/anonfox.php -> 404 (1,033 B, 535 ms)
+20:00:53.556 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/m.php -> 404 (1,033 B, 538 ms)
+20:00:53.569 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/images/fox.php -> 404 (1,033 B, 551 ms)
+20:00:53.570 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/images/ufox.php -> 404 (1,033 B, 553 ms)
+20:00:53.670 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-includes/anonfox.php -> 301 (168 B, 557 ms) -> Location https://www.vetreriacuginigianotti.com/wp-includes/anonfox.php
+20:00:53.693 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-includes/ufox.php -> 301 (168 B, 538 ms) -> Location https://www.vetreriacuginigianotti.com/wp-includes/ufox.php
+20:00:53.699 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-includes/fox.php -> 301 (168 B, 540 ms) -> Location https://www.vetreriacuginigianotti.com/wp-includes/fox.php
+20:00:53.728 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-admin/m.php -> 301 (168 B, 549 ms) -> Location https://www.vetreriacuginigianotti.com/wp-admin/m.php
+20:00:53.735 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-admin/f35.php -> 301 (168 B, 549 ms) -> Location https://www.vetreriacuginigianotti.com/wp-admin/f35.php
+20:00:53.771 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-admin/anonfox.php -> 301 (168 B, 576 ms) -> Location https://www.vetreriacuginigianotti.com/wp-admin/anonfox.php
+20:00:53.874 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/uploads/ -> 301 (363 B, 548 ms) -> Location https://www.vetreriaciri.com/wp-content/uploads/
+20:00:53.874 [vetreriaciri.com] GET https://vetreriaciri.com/images/ -> 301 (351 B, 550 ms) -> Location https://www.vetreriaciri.com/images/
+20:00:53.876 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/mu-plugins/ -> 301 (366 B, 549 ms) -> Location https://www.vetreriaciri.com/wp-content/mu-plugins/
+20:00:53.877 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/ -> 301 (355 B, 552 ms) -> Location https://www.vetreriaciri.com/wp-content/
+20:00:53.878 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/plugins/ -> 301 (363 B, 551 ms) -> Location https://www.vetreriaciri.com/wp-content/plugins/
+20:00:53.888 [vetreriaciri.com] GET https://vetreriaciri.com/wp-content/languages/ -> 301 (365 B, 562 ms) -> Location https://www.vetreriaciri.com/wp-content/languages/
+20:00:53.889 [vetreriaciri.com] crawl done: 0 open listing(s), 6 folder(s) requested
+20:00:53.889 [vetreriaciri.com] phase: address lookups (Wayback Machine, urlscan.io domain search, Common Crawl)
+20:00:54.076 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/anonfox.php -> 404 (1,033 B, 531 ms)
+20:00:54.082 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/uploads/m.php -> 404 (1,033 B, 526 ms)
+20:00:54.099 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/uploads/f35.php -> 404 (1,033 B, 530 ms)
+20:00:54.100 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/uploads/anonfox.php -> 404 (1,033 B, 530 ms)
+20:00:54.102 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/ufox.php -> 404 (1,033 B, 555 ms)
+20:00:54.102 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/fox.php -> 404 (1,033 B, 552 ms)
+20:00:54.221 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-admin/ufox.php -> 301 (168 B, 550 ms) -> Location https://www.vetreriacuginigianotti.com/wp-admin/ufox.php
+20:00:54.266 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-admin/fox.php -> 301 (168 B, 572 ms) -> Location https://www.vetreriacuginigianotti.com/wp-admin/fox.php
+20:00:54.269 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/cgi-bin/f35.php -> 301 (168 B, 542 ms) -> Location https://www.vetreriacuginigianotti.com/cgi-bin/f35.php
+20:00:54.276 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/cgi-bin/m.php -> 301 (168 B, 577 ms) -> Location https://www.vetreriacuginigianotti.com/cgi-bin/m.php
+20:00:54.289 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/cgi-bin/anonfox.php -> 301 (168 B, 554 ms) -> Location https://www.vetreriacuginigianotti.com/cgi-bin/anonfox.php
+20:00:54.311 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/cgi-bin/ufox.php -> 301 (168 B, 540 ms) -> Location https://www.vetreriacuginigianotti.com/cgi-bin/ufox.php
+20:00:54.601 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/uploads/ufox.php -> 404 (1,033 B, 525 ms)
+20:00:54.629 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/plugins/m.php -> 404 (1,033 B, 530 ms)
+20:00:54.632 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/uploads/fox.php -> 404 (1,033 B, 550 ms)
+20:00:54.633 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/plugins/ufox.php -> 404 (1,033 B, 530 ms)
+20:00:54.634 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/plugins/anonfox.php -> 404 (1,033 B, 531 ms)
+20:00:54.635 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/plugins/f35.php -> 404 (1,033 B, 535 ms)
+20:00:54.805 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/cgi-bin/fox.php -> 301 (168 B, 584 ms) -> Location https://www.vetreriacuginigianotti.com/cgi-bin/fox.php
+20:00:54.816 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/.well-known/anonfox.php -> 301 (168 B, 540 ms) -> Location https://www.vetreriacuginigianotti.com/.well-known/anonfox.php
+20:00:54.819 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/.well-known/f35.php -> 301 (168 B, 549 ms) -> Location https://www.vetreriacuginigianotti.com/.well-known/f35.php
+20:00:54.834 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/.well-known/m.php -> 301 (168 B, 569 ms) -> Location https://www.vetreriacuginigianotti.com/.well-known/m.php
+20:00:54.843 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/.well-known/ufox.php -> 301 (168 B, 553 ms) -> Location https://www.vetreriacuginigianotti.com/.well-known/ufox.php
+20:00:54.882 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/.well-known/fox.php -> 301 (168 B, 571 ms) -> Location https://www.vetreriacuginigianotti.com/.well-known/fox.php
+20:00:54.883 [vetreriacuginigianotti.com] known-name probe done: 0 finding(s)
+20:00:54.883 [vetreriacuginigianotti.com] phase: directory-listing crawl (6 start folders, max depth 4)
+20:00:55.128 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/plugins/fox.php -> 404 (1,033 B, 526 ms)
+20:00:55.160 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/themes/anonfox.php -> 404 (1,033 B, 528 ms)
+20:00:55.161 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/themes/m.php -> 404 (1,033 B, 533 ms)
+20:00:55.163 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/themes/ufox.php -> 404 (1,033 B, 529 ms)
+20:00:55.163 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/themes/f35.php -> 404 (1,033 B, 531 ms)
+20:00:55.164 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/themes/fox.php -> 404 (1,033 B, 529 ms)
+20:00:55.425 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/ -> 301 (168 B, 541 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/
+20:00:55.434 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/images/ -> 301 (168 B, 550 ms) -> Location https://www.vetreriacuginigianotti.com/images/
+20:00:55.437 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/languages/ -> 301 (168 B, 552 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/languages/
+20:00:55.437 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/mu-plugins/ -> 301 (168 B, 552 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/mu-plugins/
+20:00:55.455 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/uploads/ -> 301 (168 B, 571 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/uploads/
+20:00:55.461 [vetreriacuginigianotti.com] GET https://vetreriacuginigianotti.com/wp-content/plugins/ -> 301 (168 B, 575 ms) -> Location https://www.vetreriacuginigianotti.com/wp-content/plugins/
+20:00:55.462 [vetreriacuginigianotti.com] crawl done: 0 open listing(s), 6 folder(s) requested
+20:00:55.462 [vetreriacuginigianotti.com] phase: address lookups (Wayback Machine, urlscan.io domain search, Common Crawl)
+20:00:55.657 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/languages/m.php -> 404 (1,033 B, 530 ms)
+20:00:55.691 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/languages/f35.php -> 404 (1,033 B, 531 ms)
+20:00:55.693 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/languages/anonfox.php -> 404 (1,033 B, 531 ms)
+20:00:55.719 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/languages/ufox.php -> 404 (1,033 B, 555 ms)
+20:00:55.720 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/mu-plugins/m.php -> 404 (1,033 B, 555 ms)
+20:00:55.721 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/languages/fox.php -> 404 (1,033 B, 557 ms)
+20:00:56.201 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/mu-plugins/f35.php -> 404 (1,033 B, 543 ms)
+20:00:56.238 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/mu-plugins/ufox.php -> 404 (1,033 B, 546 ms)
+20:00:56.239 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/mu-plugins/anonfox.php -> 404 (1,033 B, 548 ms)
+20:00:56.261 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-includes/m.php -> 404 (1,033 B, 541 ms)
+20:00:56.263 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-includes/f35.php -> 404 (1,033 B, 543 ms)
+20:00:56.264 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/mu-plugins/fox.php -> 404 (1,033 B, 545 ms)
+20:00:56.740 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-includes/anonfox.php -> 404 (1,033 B, 539 ms)
+20:00:56.783 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-includes/fox.php -> 404 (1,033 B, 543 ms)
+20:00:56.803 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-includes/ufox.php -> 404 (1,033 B, 564 ms)
+20:00:56.824 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-admin/anonfox.php -> 404 (1,033 B, 560 ms)
+20:00:56.825 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-admin/f35.php -> 404 (1,033 B, 561 ms)
+20:00:56.826 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-admin/m.php -> 404 (1,033 B, 565 ms)
+20:00:57.303 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-admin/ufox.php -> 404 (1,033 B, 563 ms)
+20:00:57.321 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-admin/fox.php -> 404 (1,033 B, 538 ms)
+20:00:57.344 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/cgi-bin/m.php -> 404 (1,033 B, 540 ms)
+20:00:57.362 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/cgi-bin/anonfox.php -> 404 (1,033 B, 537 ms)
+20:00:57.367 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/cgi-bin/ufox.php -> 404 (1,033 B, 541 ms)
+20:00:57.386 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/cgi-bin/f35.php -> 404 (1,033 B, 562 ms)
+20:00:57.849 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/cgi-bin/fox.php -> 404 (1,033 B, 546 ms)
+20:00:57.852 [reputation] urlscan domain search: 0 address(es) for vetreriaciri.com, 0 kit-like
+20:00:57.858 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/.well-known/m.php -> 404 (1,033 B, 537 ms)
+20:00:57.903 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/.well-known/ufox.php -> 404 (1,033 B, 535 ms)
+20:00:57.907 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/.well-known/f35.php -> 404 (1,033 B, 563 ms)
+20:00:57.921 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/.well-known/anonfox.php -> 404 (1,033 B, 559 ms)
+20:00:57.924 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/.well-known/fox.php -> 404 (1,033 B, 538 ms)
+20:00:57.925 [vetreriaindustriale.com] known-name probe done: 0 finding(s)
+20:00:57.925 [vetreriaindustriale.com] phase: directory-listing crawl (6 start folders, max depth 4)
+20:00:58.460 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/images/ -> 404 (1,033 B, 534 ms)
+20:00:58.463 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/ -> 200 (0 B, 537 ms)
+20:00:58.473 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/mu-plugins/ -> 404 (1,033 B, 545 ms)
+20:00:58.474 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/languages/ -> 403 (1,032 B, 547 ms)
+20:00:58.477 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/plugins/ -> 200 (0 B, 549 ms)
+20:00:58.487 [vetreriaindustriale.com] GET https://vetreriaindustriale.com/wp-content/uploads/ -> 403 (1,032 B, 560 ms)
+20:00:58.488 [vetreriaindustriale.com] crawl done: 0 open listing(s), 6 folder(s) requested
+20:00:58.488 [vetreriaindustriale.com] phase: address lookups (Wayback Machine, urlscan.io domain search, Common Crawl)
+20:01:01.400 [reputation] urlscan domain search: 0 address(es) for vetreriacuginigianotti.com, 0 kit-like
+20:01:03.477 [reputation] wayback: 0 address(es) for vetreriacuginigianotti.com, 0 kit-like
+20:01:06.499 [reputation] urlscan domain search: 0 address(es) for vetreriaindustriale.com, 0 kit-like
+20:01:10.133 [reputation] wayback: 0 address(es) for vetreriaindustriale.com, 0 kit-like
+Traceback (most recent call last):
+  File "/home/sid/Git/F35-Scanner/f35scan/cli.py", line 160, in main
+    for fut in cf.as_completed(futs):
+               ~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 237, in as_completed
+    waiter.event.wait(wait_timeout)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/threading.py", line 670, in wait
+    signaled = self._cond.wait(timeout)
+  File "/usr/lib/python3.14/threading.py", line 369, in wait
+    waiter.acquire()
+    ~~~~~~~~~~~~~~^^
+KeyboardInterrupt
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/sid/Git/F35-Scanner/f35scan/__main__.py", line 5, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/sid/Git/F35-Scanner/f35scan/cli.py", line 158, in main
+    with cf.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+         ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 673, in __exit__
+    self.shutdown(wait=True)
+    ~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 273, in shutdown
+    t.join()
+    ~~~~~~^^
+  File "/usr/lib/python3.14/threading.py", line 1133, in join
+    self._os_thread_handle.join(timeout)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^
+KeyboardInterrupt
+Exception ignored on threading shutdown:
+Traceback (most recent call last):
+  File "/usr/lib/python3.14/threading.py", line 1577, in _shutdown
+    atexit_call()
+  File "/usr/lib/python3.14/threading.py", line 1548, in <lambda>
+    _threading_atexits.append(lambda: func(*arg, **kwargs))
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 31, in _python_exit
+    t.join()
+  File "/usr/lib/python3.14/threading.py", line 1133, in join
+    self._os_thread_handle.join(timeout)
+KeyboardInterrupt: 

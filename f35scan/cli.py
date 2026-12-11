@@ -77,7 +77,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-f", "--file", action="append", help="file with one target per line ('-' for stdin)")
     p.add_argument("-o", "--output", metavar="FILE",
                    help="save results: .json or .csv by extension ('-' for JSON on stdout)")
-    p.add_argument("-w", "--workers", type=int, default=4, help="domains scanned at once (default 4)")
+    p.add_argument("-w", "--workers", type=int, default=4,
+                   help="with -f: domains scanned at once (default 4). Without -f the scan is sequential")
     p.add_argument("-q", "--quiet", action="store_true", help="only print domains with findings")
     p.add_argument("-v", "--verbose", action="count", default=0,
                    help="-v: show each step live; -vv: also every request")
@@ -143,10 +144,16 @@ def main(argv: list[str] | None = None) -> int:
     to_stdout_json = args.output == "-"
     colour = sys.stdout.isatty() and not no_colour and not to_stdout_json
     log = _make_logger(args.verbose, sys.stderr.isatty() and not no_colour) if args.verbose else None
+    # Threads only for a file of domains. Targets on the command line are
+    # scanned one at a time, one request at a time, so a -vv log reads in order.
+    batch = bool(args.file)
+    workers, threads = (max(1, args.workers), 6) if batch else (1, 1)
     if log:
-        log(1, "-", f"{len(targets)} target(s); {args.workers} domain(s) at once")
+        log(1, "-", f"{len(targets)} target(s); " + (f"{workers} domain(s) at once, {threads} requests each"
+                                                     if batch else "sequential (no -f file)"))
 
     scanner = Scanner(
+        threads=threads,
         http=Http(timeout=10.0, verify_tls=False),  # hacked sites often have broken certs; nothing secret is sent
         reputation=_build_reputation(targets, log),
         integrity=WpIntegrity() if env_on("F35SCAN_WP_CHECKSUMS") else None,
@@ -155,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     out = sys.stderr if to_stdout_json else sys.stdout
 
     results = []
-    with cf.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+    with cf.ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {ex.submit(scanner.scan, t): t for t in targets}
         for fut in cf.as_completed(futs):
             r = fut.result()

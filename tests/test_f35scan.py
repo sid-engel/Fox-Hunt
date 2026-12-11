@@ -901,3 +901,37 @@ class FeedTests(unittest.TestCase):
         data = {"ports": [80, 443], "vulns": [], "cpes": ["cpe:/a:cloudflare:cloudflare"], "tags": ["cdn"]}
         rep = Reputation(internetdb=True, resolve=lambda h: "104.16.0.1", fetch=lambda *a, **k: (200, data))
         self.assertEqual(rep.findings_for("victim.test"), [])
+
+
+class ThreadingModeTests(unittest.TestCase):
+    def run_cli(self, argv):
+        seen = {}
+        real = Scanner
+
+        def spy(*a, **kw):
+            seen.update(kw)
+            return real(*a, **kw)
+
+        site = FakeSite({"/": (200, HOME)})
+        try:
+            with mock.patch("f35scan.cli.Scanner", side_effect=spy), \
+                    mock.patch("f35scan.cli._build_reputation", return_value=None), \
+                    mock.patch("f35scan.cli.cf.ThreadPoolExecutor", wraps=__import__("concurrent.futures").futures.ThreadPoolExecutor) as pool, \
+                    redirect_stdout(io.StringIO()):
+                main([a.replace("HOST", site.host) for a in argv])
+        finally:
+            site.close()
+        return seen["threads"], pool.call_args.kwargs["max_workers"]
+
+    def test_single_target_is_sequential(self):
+        self.assertEqual(self.run_cli(["HOST"]), (1, 1))
+
+    def test_file_is_threaded(self):
+        import tempfile, os
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write("HOST\n")
+        try:
+            self.assertEqual(self.run_cli(["-f", fh.name, "-w", "3"])[1], 3)
+            self.assertEqual(self.run_cli(["-f", fh.name])[0], 6)
+        finally:
+            os.unlink(fh.name)
