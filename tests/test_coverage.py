@@ -1,7 +1,7 @@
 from unittest import TestCase
 
 from f35scan.reputation import Reputation
-from f35scan.scanner import Response, Scanner
+from f35scan.scanner import DomainResult, Response, Scanner
 
 
 class Site:
@@ -58,3 +58,14 @@ class CoverageTests(TestCase):
         self.assertEqual(result.verdict, "clean")
         self.assertEqual(result.coverage["Known file names"], "unavailable")
         self.assertTrue(result.assessment_incomplete)
+        self.assertEqual(result.request_failures, {"connection": result.target_requests - 1})
+
+    def test_threshold_is_inclusive_and_ignores_optional_lookup_failures(self):
+        result = DomainResult("example.test", target_requests=100, request_failures={"tls": 49},
+                              coverage={"Wayback Machine": "timed out"}, incomplete="request cap reached")
+        self.assertTrue(result.partial)
+        self.assertFalse(result.assessment_incomplete)
+        result.request_failures["timeout"] = 1
+        self.assertTrue(result.assessment_incomplete)
+        result = DomainResult("example.test", coverage={"Common Crawl": "timed out"})
+        self.assertFalse(result.assessment_incomplete)

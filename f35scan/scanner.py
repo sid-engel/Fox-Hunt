@@ -194,10 +194,19 @@ def _decode(resp, raw: bytes) -> bytes:
 
 _PROVIDER_TIMEOUT = object()
 
-_DIRECT_CHECKS = {
-    "Site connection", "Submitted URL", "Known file names", "Open directories",
-    "Related indicators", "Public error logs", "Search spam", "Site-linked addresses",
-}
+def _request_failure(response: Response) -> str | None:
+    if response.status == 429:
+        return "rate_limited"
+    if response.status in (502, 503, 504):
+        return "service_unavailable"
+    if response.status:
+        return None
+    error = (response.error or "").lower()
+    if "ssl" in error or "tls" in error or "certificate" in error:
+        return "tls"
+    if "timed out" in error or "timeout" in error:
+        return "timeout"
+    return "connection"
 
 
 # ------------------------------------------------------------------------ results
@@ -222,21 +231,26 @@ class DomainResult:
     incomplete: str | None = None
 
     coverage: dict[str, str] = field(default_factory=dict)
+    target_requests: int = 0
+    request_failures: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def failed_requests(self) -> int:
+        return sum(self.request_failures.values())
 
     @property
     def partial(self) -> bool:
-        return bool(self.incomplete) or any(
+        return bool(self.incomplete or self.failed_requests) or any(
             status in {"partial", "timed out", "unavailable"} for status in self.coverage.values()
         )
 
     @property
     def assessment_incomplete(self) -> bool:
-        return bool(self.incomplete) or any(
-            self.coverage.get(name) in {"unavailable", "timed out"} for name in _DIRECT_CHECKS
-        )
+        return self.target_requests > 0 and self.failed_requests * 2 >= self.target_requests
 
     def to_dict(self) -> dict:
-        return {**asdict(self), "partial": self.partial, "assessment_incomplete": self.assessment_incomplete}
+        return {**asdict(self), "partial": self.partial, "failed_requests": self.failed_requests,
+                "assessment_incomplete": self.assessment_incomplete}
 
 
 # ------------------------------------------------------------------------- helper
@@ -457,7 +471,8 @@ class Scanner:
         if self.log:
             self.log(level, self._res.target, msg)
 
-    def _get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None) -> Response | None:
+    def _get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None,
+             *, target_request: bool = True) -> Response | None:
         with self._lock:
             if self._res.requests >= self.max_requests:
                 first = not self._capped
@@ -477,9 +492,15 @@ class Scanner:
         r = self.http.get(*args, **kwargs)
         if self._deadline is not None and self._remaining() <= 0:
             self._time_up()
-        if r.status in (0, 429, 503):
-            with self._lock:
+        failure = _request_failure(r)
+        with self._lock:
+            if target_request:
+                self._res.target_requests += 1
+            if failure:
                 self._missed += 1
+                if target_request:
+                    failures = self._res.request_failures
+                    failures[failure] = failures.get(failure, 0) + 1
         if r.body:
             self._harvest(url, r)
         if self.log:
@@ -788,7 +809,7 @@ class Scanner:
                  and c["kind"] in ("shell", "kit", "name") and not self._confirmed_at(live[c["rel"]])][:MAX_SNAPSHOTS]
 
         def snapshot(c):
-            r = self._get(WAYBACK_RAW.format(ts=c["timestamp"], url=c["url"]))
+            r = self._get(WAYBACK_RAW.format(ts=c["timestamp"], url=c["url"]), target_request=False)
             if not r or r.status != 200:
                 return
             m = fp.match_body(r.body)

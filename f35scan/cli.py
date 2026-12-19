@@ -248,6 +248,8 @@ def _print(r, out, colour: bool, quiet: bool) -> None:
         tag = f"{COLOURS[r.verdict]}{tag}{RESET}"
     extra = f"  ({r.error})" if r.verdict == "error" and r.error else ""
     print(f"[{tag}] {r.target}  [{r.requests} requests]{extra}", file=out)
+    if r.failed_requests:
+        print(f"    {r.failed_requests} of {r.target_requests} site requests failed", file=out)
     if r.partial:
         gaps = [f"{name}: {status}" for name, status in r.coverage.items() if status != "completed"]
         if r.incomplete:
