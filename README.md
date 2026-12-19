@@ -329,3 +329,7 @@ python3 -m unittest -v
 
 Tests run against a local fake site that serves only the HTML markers, not the
 shell.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
