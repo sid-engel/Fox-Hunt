@@ -16,6 +16,7 @@ The scanner never POSTs and never follows panel actions.
 from __future__ import annotations
 
 import concurrent.futures as cf
+import functools
 import copy
 import hashlib
 import json
@@ -31,6 +32,7 @@ import zlib
 from dataclasses import asdict, dataclass, field
 from html.parser import HTMLParser
 
+from .budget import ProviderPool
 from . import fingerprints as fp
 from . import kitpaths
 from . import spam
@@ -148,7 +150,8 @@ class Http:
             urllib.request.HTTPSHandler(context=ctx), _SameHostRedirect()
         )
 
-    def get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None) -> Response:
+    def get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None,
+            *, timeout: float | None = None) -> Response:
         headers = {
             "User-Agent": ua,
             "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
@@ -158,7 +161,7 @@ class Http:
             headers["Referer"] = referer
         req = urllib.request.Request(url, headers=headers)
         try:
-            with self._opener.open(req, timeout=self.timeout) as r:
+            with self._opener.open(req, timeout=self.timeout if timeout is None else min(timeout, self.timeout)) as r:
                 return Response(r.geturl(), r.status, _decode(r, r.read(MAX_BODY)))
         except urllib.error.HTTPError as e:
             try:
@@ -208,6 +211,7 @@ class DomainResult:
     findings: list[Finding] = field(default_factory=list)
     requests: int = 0
     error: str | None = None
+    incomplete: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -282,6 +286,8 @@ class Scanner:
         max_depth: int = 4,
         schemes: tuple[str, ...] = ("https", "http"),
         log=None,
+        time_limit: float | None = None,
+        provider_pool=None,
     ):
         """log: optional callable(level, target, message). Level 1 = progress,
         level 2 = every request."""
@@ -297,15 +303,17 @@ class Scanner:
         self.max_requests = max_requests
         self.max_depth = max_depth
         self.schemes = schemes
+        self.time_limit = time_limit
+        self.provider_pool = provider_pool
 
     # ---- public
 
-    def scan(self, raw_target: str) -> DomainResult:
+    def scan(self, raw_target: str, *, deadline: float | None = None) -> DomainResult:
         # Per-scan state lives on a shallow copy, so one Scanner can serve
         # many domains from many threads.
-        return copy.copy(self)._run(raw_target)
+        return copy.copy(self)._run(raw_target, deadline)
 
-    def _run(self, raw_target: str) -> DomainResult:
+    def _run(self, raw_target: str, deadline: float | None = None) -> DomainResult:
         host, explicit = normalise_target(raw_target)
         res = DomainResult(target=raw_target.strip())
         if not host:
@@ -320,6 +328,9 @@ class Scanner:
         self._harvest_fs: dict[str, str] = {}  # server path -> page that printed it
         self._harvest_web: dict[str, str] = {}  # site path -> page that linked it
         started = time.monotonic()
+        self._deadline = deadline
+        if deadline is None and self.time_limit is not None:
+            self._deadline = started + self.time_limit
         self._log(1, f"scan start (host {host})")
 
         # A URL typed without a scheme waits until we know which scheme answers.
@@ -400,11 +411,20 @@ class Scanner:
                 first = not self._capped
                 self._capped = True
                 if first:
+                    self._res.incomplete = f"request cap ({self.max_requests}) reached"
                     self._log(1, f"request cap ({self.max_requests}) reached; remaining checks skipped")
+                return None
+            left = self._remaining()
+            if left is not None and left <= 0:
+                self._time_up(locked=True)
                 return None
             self._res.requests += 1
         t0 = time.monotonic()
-        r = self.http.get(url, ua, referer) if referer else self.http.get(url, ua)
+        args = (url, ua, referer) if referer else (url, ua)
+        kwargs = {"timeout": left} if left is not None and isinstance(self.http, Http) else {}
+        r = self.http.get(*args, **kwargs)
+        if self._deadline is not None and self._remaining() <= 0:
+            self._time_up()
         if r.body:
             self._harvest(url, r)
         if self.log:
@@ -418,6 +438,37 @@ class Scanner:
             else:
                 self._log(2, f"GET {url}{who} -> failed: {r.error} ({ms:.0f} ms)")
         return r
+
+    def _remaining(self) -> float | None:
+        return None if self._deadline is None else self._deadline - time.monotonic()
+
+    def _provider_values(self, calls):
+        if self.provider_pool is not None:
+            values = self.provider_pool.run(calls, self._deadline)
+            if self._deadline is not None and self._remaining() <= 0:
+                self._time_up()
+            return values
+        if self._deadline is None:
+            return [call() for call in calls]
+        with_pool = ProviderPool(len(calls))
+        try:
+            values = with_pool.run(calls, self._deadline)
+            if self._remaining() <= 0:
+                self._time_up()
+            return values
+        finally:
+            with_pool.shutdown()
+
+    def _time_up(self, locked: bool = False) -> None:
+        if not locked:
+            with self._lock:
+                return self._time_up(locked=True)
+        first = not self._capped
+        self._capped = True
+        if first:
+            limit = "time limit" if self.time_limit is None else f"time limit ({self.time_limit:g}s)"
+            self._res.incomplete = f"{limit} reached"
+            self._log(1, f"{limit} reached; remaining checks skipped")
 
     def _parallel(self, fn, items):
         with cf.ThreadPoolExecutor(max_workers=self.threads) as ex:
@@ -626,16 +677,16 @@ class Scanner:
             ("Common Crawl", rep.use_commoncrawl, rep.commoncrawl_urls),
         ) if on]
         self._log(1, f"phase: address lookups ({', '.join(n for n, _ in sources)})")
-        answers: dict[str, list[dict] | None] = {}
-
-        def ask(item):
-            name, fn = item
-            answers[name] = fn(host)
-
-        self._parallel(ask, sources)
+        if not sources:
+            return
+        calls = [functools.partial(fn, host) for _, fn in sources]
+        if self.provider_pool is None and self._deadline is None:
+            with cf.ThreadPoolExecutor(max_workers=self.threads) as executor:
+                answers = list(executor.map(lambda call: call(), calls))
+        else:
+            answers = self._provider_values(calls)
         merged: dict[str, dict] = {}
-        for name, _ in sources:
-            got = answers.get(name)
+        for (name, _), got in zip(sources, answers):
             if got is None:
                 self._add("info", "address_lookup", base,
                           f"{name} lookup failed (service busy or down); its addresses were not checked")
@@ -726,7 +777,7 @@ class Scanner:
 
         groups: list[tuple[tuple, list[str], dict]] = []
         if wp_ver:
-            sums = self.integrity.core_sums(wp_ver)
+            sums, = self._provider_values([functools.partial(self.integrity.core_sums, wp_ver)])
             if sums:
                 paths = [p for p in dict.fromkeys(core_refs + list(ALWAYS_CHECK)) if p in sums]
                 groups.append((("core", wp_ver), paths[:CORE_FILES_MAX], sums))
@@ -734,7 +785,7 @@ class Scanner:
                 self._log(1, f"no wordpress.org checksums for WordPress {wp_ver}")
         for slug, p in list(plugins.items())[:PLUGINS_MAX]:
             ver = max(p["vers"], key=p["vers"].get)
-            sums = self.integrity.plugin_sums(slug, ver)
+            sums, = self._provider_values([functools.partial(self.integrity.plugin_sums, slug, ver)])
             if not sums:
                 continue  # not in the wordpress.org directory (premium), or the ver tag isn't the plugin version
             paths = [x for x in p["paths"] if x in sums][:PLUGIN_FILES_MAX]
@@ -760,7 +811,7 @@ class Scanner:
                 if ok:
                     continue
                 url = urllib.parse.urljoin(base, prefix + path)
-                orig = self.integrity.original(group, path)
+                orig, = self._provider_values([functools.partial(self.integrity.original, group, path)])
                 extra = wpintegrity.injected(r.body, orig) if orig else None
                 if extra:
                     snippet = extra[:160].decode("utf-8", "replace").replace("\n", " ")
@@ -867,7 +918,8 @@ class Scanner:
 
     def _check_reputation(self, host: str) -> None:
         self._log(1, "phase: reputation lookups")
-        for f in self.reputation.findings_for(host):
+        findings, = self._provider_values([functools.partial(self.reputation.findings_for, host)])
+        for f in findings or ():
             self._add(f.severity, f.kind, f.url, f.detail)
             for u in f.recheck:
                 self._log(1, f"rechecking third-party URL live: {u}")

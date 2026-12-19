@@ -82,6 +82,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-q", "--quiet", action="store_true", help="only print domains with findings")
     p.add_argument("-v", "--verbose", action="count", default=0,
                    help="-v: show each step live; -vv: also every request")
+    p.add_argument("--time-limit", type=int, metavar="SECONDS",
+                   help="per-target scan budget after shared lookup preparation")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -130,6 +132,9 @@ def _build_reputation(targets, log) -> Reputation:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.time_limit is not None and args.time_limit < 1:
+        print("f35scan: --time-limit must be positive", file=sys.stderr)
+        return 64
     load_env()
     targets = _targets(args)
     if not targets:
@@ -154,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
 
     scanner = Scanner(
         threads=threads,
+        time_limit=args.time_limit,
         http=Http(timeout=10.0, verify_tls=False),  # hacked sites often have broken certs; nothing secret is sent
         reputation=_build_reputation(targets, log),
         integrity=WpIntegrity() if env_on("F35SCAN_WP_CHECKSUMS") else None,
