@@ -25,3 +25,36 @@ class CoverageTests(TestCase):
         self.assertTrue(result.partial)
         self.assertEqual(result.coverage["Known file names"], "partial")
         self.assertEqual(result.coverage["Open directories"], "skipped")
+
+    def test_archive_outage_and_one_failed_probe_keep_clean_assessment(self):
+        class ProbeSite(Site):
+            failed = False
+
+            def get(self, url, *args):
+                if url.endswith("/m.php") and not self.failed:
+                    self.failed = True
+                    return Response(url, 0, b"", "Network is unreachable")
+                return super().get(url, *args)
+
+        rep = Reputation(wayback=True, commoncrawl=True)
+        rep.archived_urls = lambda _: None
+        rep.commoncrawl_urls = lambda _: None
+        result = Scanner(http=ProbeSite(), reputation=rep, threads=1,
+                         crawl=False, iocs=False, spam_checks=False).scan("example.test")
+        self.assertEqual(result.verdict, "clean")
+        self.assertEqual(result.coverage["Known file names"], "partial")
+        self.assertEqual(result.coverage["Wayback Machine"], "unavailable")
+        self.assertTrue(result.partial)
+        self.assertFalse(result.assessment_incomplete)
+
+    def test_wholly_unavailable_direct_phase_leaves_assessment_incomplete(self):
+        class ProbeSite(Site):
+            def get(self, url, *args):
+                if url != "https://example.test/":
+                    return Response(url, 0, b"", "Network is unreachable")
+                return super().get(url, *args)
+
+        result = Scanner(http=ProbeSite(), crawl=False, iocs=False, spam_checks=False).scan("example.test")
+        self.assertEqual(result.verdict, "clean")
+        self.assertEqual(result.coverage["Known file names"], "unavailable")
+        self.assertTrue(result.assessment_incomplete)

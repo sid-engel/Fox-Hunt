@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     order = {t: i for i, t in enumerate(targets)}
     results.sort(key=lambda r: order.get(r.target, 0))
     counts = {v: sum(r.verdict == v for r in results) for v in ("infected", "compromised", "suspicious", "clean", "error")}
-    partial = sum(r.partial and r.verdict == "clean" for r in results)
+    partial = sum(r.assessment_incomplete and r.verdict == "clean" for r in results)
     print(
         f"\n{len(results)} scanned: {counts['infected']} infected, {counts['compromised']} compromised, "
         f"{counts['suspicious']} suspicious, {counts['clean'] - partial} clean, {partial} incomplete, {counts['error']} unreachable",
@@ -243,7 +243,7 @@ def _make_logger(level: int, colour: bool):
 def _print(r, out, colour: bool, quiet: bool) -> None:
     if quiet and r.verdict not in ("infected", "compromised", "suspicious"):
         return
-    tag = "INCOMPLETE" if r.verdict == "clean" and r.partial else r.verdict.upper()
+    tag = "INCOMPLETE" if r.verdict == "clean" and r.assessment_incomplete else r.verdict.upper()
     if colour:
         tag = f"{COLOURS[r.verdict]}{tag}{RESET}"
     extra = f"  ({r.error})" if r.verdict == "error" and r.error else ""

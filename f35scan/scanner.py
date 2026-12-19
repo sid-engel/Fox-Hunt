@@ -194,6 +194,11 @@ def _decode(resp, raw: bytes) -> bytes:
 
 _PROVIDER_TIMEOUT = object()
 
+_DIRECT_CHECKS = {
+    "Site connection", "Submitted URL", "Known file names", "Open directories",
+    "Related indicators", "Public error logs", "Search spam", "Site-linked addresses",
+}
+
 
 # ------------------------------------------------------------------------ results
 
@@ -224,8 +229,14 @@ class DomainResult:
             status in {"partial", "timed out", "unavailable"} for status in self.coverage.values()
         )
 
+    @property
+    def assessment_incomplete(self) -> bool:
+        return bool(self.incomplete) or any(
+            self.coverage.get(name) in {"unavailable", "timed out"} for name in _DIRECT_CHECKS
+        )
+
     def to_dict(self) -> dict:
-        return {**asdict(self), "partial": self.partial}
+        return {**asdict(self), "partial": self.partial, "assessment_incomplete": self.assessment_incomplete}
 
 
 # ------------------------------------------------------------------------- helper
@@ -426,12 +437,15 @@ class Scanner:
             self._res.coverage[name] = "skipped"
             return None
         missed = self._missed
+        requests = self._res.requests
         timeouts = self._provider_timeouts
         result = check(*args)
         if self._res.incomplete and self._res.incomplete.startswith("time limit"):
             status = "timed out"
-        elif self._capped or self._missed > missed:
+        elif self._capped:
             status = "partial"
+        elif self._missed > missed:
+            status = "unavailable" if self._missed - missed == self._res.requests - requests else "partial"
         elif self._provider_timeouts > timeouts:
             status = "timed out"
         else:
