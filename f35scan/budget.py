@@ -11,7 +11,7 @@ class ProviderPool:
         self.slots = threading.BoundedSemaphore(workers)
         self.executor = cf.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="provider")
 
-    def run(self, calls, deadline: float | None):
+    def run(self, calls, deadline: float | None, *, missing=None):
         stop = time.monotonic() + self.seconds
         if deadline is not None:
             stop = min(stop, deadline)
@@ -26,7 +26,7 @@ class ProviderPool:
                                 timeout=max(0.0, stop - time.monotonic()))
         for future in pending:
             future.cancel()
-        return [future.result() if future in done else None for future in futures]
+        return [future.result() if future in done else missing for future in futures]
 
     def shutdown(self):
         self.executor.shutdown(wait=False, cancel_futures=True)

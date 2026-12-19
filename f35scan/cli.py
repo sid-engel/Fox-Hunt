@@ -178,9 +178,10 @@ def main(argv: list[str] | None = None) -> int:
     order = {t: i for i, t in enumerate(targets)}
     results.sort(key=lambda r: order.get(r.target, 0))
     counts = {v: sum(r.verdict == v for r in results) for v in ("infected", "compromised", "suspicious", "clean", "error")}
+    partial = sum(r.partial and r.verdict == "clean" for r in results)
     print(
         f"\n{len(results)} scanned: {counts['infected']} infected, {counts['compromised']} compromised, "
-        f"{counts['suspicious']} suspicious, {counts['clean']} clean, {counts['error']} unreachable",
+        f"{counts['suspicious']} suspicious, {counts['clean'] - partial} clean, {partial} incomplete, {counts['error']} unreachable",
         file=out,
     )
 
@@ -242,11 +243,16 @@ def _make_logger(level: int, colour: bool):
 def _print(r, out, colour: bool, quiet: bool) -> None:
     if quiet and r.verdict not in ("infected", "compromised", "suspicious"):
         return
-    tag = r.verdict.upper()
+    tag = "INCOMPLETE" if r.verdict == "clean" and r.partial else r.verdict.upper()
     if colour:
         tag = f"{COLOURS[r.verdict]}{tag}{RESET}"
     extra = f"  ({r.error})" if r.verdict == "error" and r.error else ""
     print(f"[{tag}] {r.target}  [{r.requests} requests]{extra}", file=out)
+    if r.partial:
+        gaps = [f"{name}: {status}" for name, status in r.coverage.items() if status != "completed"]
+        if r.incomplete:
+            gaps.insert(0, r.incomplete)
+        print(f"    coverage: {', '.join(gaps)}", file=out)
     for f in r.findings:
         print(f"    {f.severity:<10} {f.kind:<14} {f.url}\n               {f.detail}", file=out)
     if r.verdict == "compromised":

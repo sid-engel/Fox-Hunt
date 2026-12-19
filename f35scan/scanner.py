@@ -192,6 +192,9 @@ def _decode(resp, raw: bytes) -> bytes:
     return raw
 
 
+_PROVIDER_TIMEOUT = object()
+
+
 # ------------------------------------------------------------------------ results
 
 
@@ -213,8 +216,16 @@ class DomainResult:
     error: str | None = None
     incomplete: str | None = None
 
+    coverage: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def partial(self) -> bool:
+        return bool(self.incomplete) or any(
+            status in {"partial", "timed out", "unavailable"} for status in self.coverage.values()
+        )
+
     def to_dict(self) -> dict:
-        return asdict(self)
+        return {**asdict(self), "partial": self.partial}
 
 
 # ------------------------------------------------------------------------- helper
@@ -324,6 +335,8 @@ class Scanner:
         self._seen: set[str] = set()
         self._lock = threading.Lock()
         self._capped = False
+        self._missed = 0
+        self._provider_timeouts = 0
         self._host = host
         self._harvest_fs: dict[str, str] = {}  # server path -> page that printed it
         self._harvest_web: dict[str, str] = {}  # site path -> page that linked it
@@ -337,23 +350,28 @@ class Scanner:
         has_scheme = "://" in raw_target
         if explicit and has_scheme:
             self._log(1, f"phase: direct URL check: {explicit}")
-            self._check_shell_url(explicit)
+            self._phase("Submitted URL", self._check_shell_url, explicit)
 
         if self.reputation is not None and self.reputation.enabled:
-            self._check_reputation(host)
+            self._phase("Reputation", self._check_reputation, host)
 
-        base = self._pick_base(host)
+        base = self._phase("Site connection", self._pick_base, host)
         if explicit and not has_scheme and base is not None:
             explicit = base.split("://", 1)[0] + "://" + explicit.split("://", 1)[1]
             self._log(1, f"phase: direct URL check: {explicit}")
-            self._check_shell_url(explicit)
+            self._phase("Submitted URL", self._check_shell_url, explicit)
         if base is None:
+            if not self._res.incomplete:
+                res.coverage["Site connection"] = "unavailable"
             self._log(1, f"unreachable: {res.error}")
             if not res.findings:
                 res.verdict = "error"
             self._finalise(res)
             return res
         res.base_url = base
+        if (res.coverage["Site connection"] == "partial" and not res.incomplete
+                and self._home.status not in (429, 503)):
+            res.coverage["Site connection"] = "completed"
         self._log(1, f"base URL: {base}")
 
         if self.probe:
@@ -365,34 +383,34 @@ class Scanner:
             self._log(1, f"phase: known-name probe ({len(urls)} URLs: "
                          f"{len(SHELL_NAMES)} names x {len(PROBE_DIRS)} folders)")
             n0 = len(res.findings)
-            self._parallel(self._check_shell_url, urls)
+            self._phase("Known file names", self._parallel, self._check_shell_url, urls)
             self._log(1, f"known-name probe done: {len(res.findings) - n0} finding(s)")
         else:
             self._log(1, "phase: known-name probe skipped (--no-probe)")
 
         if self.crawl:
-            self._crawl(base)
+            self._phase("Open directories", self._crawl, base)
         else:
             self._log(1, "phase: directory-listing crawl skipped (--no-crawl)")
 
         if self.reputation is not None and getattr(self.reputation, "address_sources", False):
-            self._check_address_sources(base, host)
+            self._phase("Archive lookups", self._check_address_sources, base, host)
 
         if self.iocs:
-            self._check_iocs(base)
-            self._check_error_logs(base)
+            self._phase("Related indicators", self._check_iocs, base)
+            self._phase("Public error logs", self._check_error_logs, base)
         else:
             self._log(1, "phase: related indicators skipped (--no-iocs)")
 
         if self.spam_checks:
-            self._check_spam(base, host)
+            self._phase("Search spam", self._check_spam, base, host)
         else:
             self._log(1, "phase: search-spam checks skipped (--no-spam)")
 
         if self.integrity is not None:
-            self._check_integrity(base)
+            self._phase("WordPress checksums", self._check_integrity, base)
 
-        self._check_harvest(base)
+        self._phase("Site-linked addresses", self._check_harvest, base)
 
         self._finalise(res)
         self._log(1, f"scan done: {res.verdict.upper()}, {len(res.findings)} finding(s), "
@@ -400,6 +418,26 @@ class Scanner:
         return res
 
     # ---- internals
+
+    def _phase(self, name, check, *args):
+        if self._deadline is not None and self._remaining() <= 0:
+            self._time_up()
+        if self._capped:
+            self._res.coverage[name] = "skipped"
+            return None
+        missed = self._missed
+        timeouts = self._provider_timeouts
+        result = check(*args)
+        if self._res.incomplete and self._res.incomplete.startswith("time limit"):
+            status = "timed out"
+        elif self._capped or self._missed > missed:
+            status = "partial"
+        elif self._provider_timeouts > timeouts:
+            status = "timed out"
+        else:
+            status = "completed"
+        self._res.coverage[name] = status
+        return result
 
     def _log(self, level: int, msg: str) -> None:
         if self.log:
@@ -425,6 +463,9 @@ class Scanner:
         r = self.http.get(*args, **kwargs)
         if self._deadline is not None and self._remaining() <= 0:
             self._time_up()
+        if r.status in (0, 429, 503):
+            with self._lock:
+                self._missed += 1
         if r.body:
             self._harvest(url, r)
         if self.log:
@@ -444,20 +485,23 @@ class Scanner:
 
     def _provider_values(self, calls):
         if self.provider_pool is not None:
-            values = self.provider_pool.run(calls, self._deadline)
-            if self._deadline is not None and self._remaining() <= 0:
-                self._time_up()
-            return values
+            values = self.provider_pool.run(calls, self._deadline, missing=_PROVIDER_TIMEOUT)
+            return self._checked_provider_values(values)
         if self._deadline is None:
             return [call() for call in calls]
         with_pool = ProviderPool(len(calls))
         try:
-            values = with_pool.run(calls, self._deadline)
-            if self._remaining() <= 0:
-                self._time_up()
-            return values
+            values = with_pool.run(calls, self._deadline, missing=_PROVIDER_TIMEOUT)
+            return self._checked_provider_values(values)
         finally:
             with_pool.shutdown()
+
+    def _checked_provider_values(self, values):
+        with self._lock:
+            self._provider_timeouts = getattr(self, "_provider_timeouts", 0) + values.count(_PROVIDER_TIMEOUT)
+        if self._deadline is not None and self._remaining() <= 0:
+            self._time_up()
+        return values
 
     def _time_up(self, locked: bool = False) -> None:
         if not locked:
@@ -687,10 +731,15 @@ class Scanner:
             answers = self._provider_values(calls)
         merged: dict[str, dict] = {}
         for (name, _), got in zip(sources, answers):
+            if got is _PROVIDER_TIMEOUT:
+                self._res.coverage[name] = "timed out"
+                continue
             if got is None:
+                self._res.coverage[name] = "unavailable"
                 self._add("info", "address_lookup", base,
                           f"{name} lookup failed (service busy or down); its addresses were not checked")
                 continue
+            self._res.coverage[name] = "completed"
             for c in got:
                 key = c["rel"].lower()
                 have = merged.get(key)
@@ -778,7 +827,7 @@ class Scanner:
         groups: list[tuple[tuple, list[str], dict]] = []
         if wp_ver:
             sums, = self._provider_values([functools.partial(self.integrity.core_sums, wp_ver)])
-            if sums:
+            if sums and sums is not _PROVIDER_TIMEOUT:
                 paths = [p for p in dict.fromkeys(core_refs + list(ALWAYS_CHECK)) if p in sums]
                 groups.append((("core", wp_ver), paths[:CORE_FILES_MAX], sums))
             else:
@@ -786,7 +835,7 @@ class Scanner:
         for slug, p in list(plugins.items())[:PLUGINS_MAX]:
             ver = max(p["vers"], key=p["vers"].get)
             sums, = self._provider_values([functools.partial(self.integrity.plugin_sums, slug, ver)])
-            if not sums:
+            if not sums or sums is _PROVIDER_TIMEOUT:
                 continue  # not in the wordpress.org directory (premium), or the ver tag isn't the plugin version
             paths = [x for x in p["paths"] if x in sums][:PLUGIN_FILES_MAX]
             if paths:
@@ -812,7 +861,7 @@ class Scanner:
                     continue
                 url = urllib.parse.urljoin(base, prefix + path)
                 orig, = self._provider_values([functools.partial(self.integrity.original, group, path)])
-                extra = wpintegrity.injected(r.body, orig) if orig else None
+                extra = wpintegrity.injected(r.body, orig) if orig and orig is not _PROVIDER_TIMEOUT else None
                 if extra:
                     snippet = extra[:160].decode("utf-8", "replace").replace("\n", " ")
                     self._add("malware", "modified_file", url,
@@ -919,7 +968,9 @@ class Scanner:
     def _check_reputation(self, host: str) -> None:
         self._log(1, "phase: reputation lookups")
         findings, = self._provider_values([functools.partial(self.reputation.findings_for, host)])
-        for f in findings or ():
+        if findings is None or findings is _PROVIDER_TIMEOUT:
+            return
+        for f in findings:
             self._add(f.severity, f.kind, f.url, f.detail)
             for u in f.recheck:
                 self._log(1, f"rechecking third-party URL live: {u}")
