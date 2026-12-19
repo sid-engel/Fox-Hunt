@@ -19,6 +19,7 @@ import concurrent.futures as cf
 import functools
 import copy
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
@@ -43,6 +44,7 @@ BROWSER_UA = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 MAX_BODY = 768 * 1024
+MAX_DECODED = 8 * 1024 * 1024  # cap on a decompressed body (gzip bombs)
 
 # Folders the kit was seen dropping into, plus the usual WordPress spots.
 PROBE_DIRS = [
@@ -128,6 +130,7 @@ class Response:
     body: bytes
     error: str | None = None
     location: str | None = None  # redirect target the client did not follow (off-site)
+    retry_after: float | None = None  # seconds, from a Retry-After header on 429/503
 
 
 class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
@@ -140,15 +143,20 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Http:
-    def __init__(self, timeout: float = 10.0, verify_tls: bool = True):
+    def __init__(self, timeout: float = 10.0, verify_tls: bool = True, connect_handlers=None):
+        """connect_handlers: optional callable(ssl_context) -> list of urllib
+        handlers that open connections, used in place of the default HTTPS
+        handler. A hosted service passes one that refuses non-public addresses."""
         self.timeout = timeout
         ctx = ssl.create_default_context()
         if not verify_tls:
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-        self._opener = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=ctx), _SameHostRedirect()
-        )
+        if connect_handlers is not None:
+            handlers = list(connect_handlers(ctx))
+        else:
+            handlers = [urllib.request.HTTPSHandler(context=ctx)]
+        self._opener = urllib.request.build_opener(*handlers, _SameHostRedirect())
 
     def get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None,
             *, timeout: float | None = None) -> Response:
@@ -172,7 +180,12 @@ class Http:
                 e.close()
             loc = e.headers.get("Location") if e.headers else None
             final = getattr(e, "url", None) or url  # where we ended up after same-host redirects
-            return Response(final, e.code, body, location=urllib.parse.urljoin(final, loc) if loc else None)
+            wait = None
+            raw_wait = (e.headers.get("Retry-After") or "").strip() if e.headers else ""
+            if raw_wait.isdigit():
+                wait = float(raw_wait)
+            return Response(final, e.code, body, location=urllib.parse.urljoin(final, loc) if loc else None,
+                            retry_after=wait)
         except Exception as e:  # DNS, TLS, timeout, reset
             return Response(url, 0, b"", f"{type(e).__name__}: {e}")
 
@@ -181,12 +194,12 @@ def _decode(resp, raw: bytes) -> bytes:
     enc = (resp.headers.get("Content-Encoding") or "").lower()
     try:
         if enc == "gzip":
-            return zlib.decompressobj(31).decompress(raw)  # tolerates truncation
+            return zlib.decompressobj(31).decompress(raw, MAX_DECODED)  # tolerates truncation
         if enc == "deflate":
             try:
-                return zlib.decompress(raw)
+                return zlib.decompressobj().decompress(raw, MAX_DECODED)
             except zlib.error:
-                return zlib.decompress(raw, -15)
+                return zlib.decompressobj(-15).decompress(raw, MAX_DECODED)
     except Exception:
         pass
     return raw
@@ -209,6 +222,39 @@ def _request_failure(response: Response) -> str | None:
     return "connection"
 
 
+# Failures that a second try will not fix: the name does not resolve, nothing
+# listens on the port, or the address was refused by a connection guard.
+_PERMANENT_ERRORS = (
+    "name or service not known", "nodename nor servname", "no address associated",
+    "getaddrinfo failed", "did not resolve", "non-public address", "not allowed",
+    "connection refused", "certificate verify failed",
+    "wrong version number", "record layer failure",  # TLS spoken to a plain-HTTP port
+)
+
+
+def _retryable(response: Response) -> bool:
+    """True for a failure that is often momentary: a dropped TLS handshake, a
+    timeout, a reset connection, or a busy/rate-limited answer (429/502/503/504)."""
+    if not _request_failure(response):
+        return False
+    error = (response.error or "").lower()
+    return not any(p in error for p in _PERMANENT_ERRORS)
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _site_name(host: str) -> str:
+    """Host without port or a leading "www.", to tell a www redirect from a move."""
+    host = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    return host[4:] if host.startswith("www.") else host
+
+
 # ------------------------------------------------------------------------ results
 
 
@@ -228,11 +274,20 @@ class DomainResult:
     findings: list[Finding] = field(default_factory=list)
     requests: int = 0
     error: str | None = None
-    incomplete: str | None = None
+    incomplete: str | None = None  # set when a request cap or time limit cut the scan short
 
     coverage: dict[str, str] = field(default_factory=dict)
     target_requests: int = 0
-    request_failures: dict[str, int] = field(default_factory=dict)
+    request_failures: dict[str, int] = field(default_factory=dict)  # failed after any retry
+
+    retried: int = 0  # site requests that failed once and were tried again
+    recovered: int = 0  # ...of which the second try worked
+    slowed_down: bool = False  # site kept dropping requests; scan went one request at a time
+
+    # Set when the homepage sent visitors to another host and the scan followed.
+    redirected_to: str | None = None  # host that was actually scanned
+    redirect_offsite: bool = False  # a different domain, not just adding/removing "www."
+    redirect_chain: list[str] = field(default_factory=list)  # each Location followed
 
     @property
     def failed_requests(self) -> int:
@@ -324,9 +379,32 @@ class Scanner:
         log=None,
         time_limit: float | None = None,
         provider_pool=None,
+        request_pool=None,
+        retries: bool = True,
+        retry_delay: float = 1.5,
+        max_retry_wait: float = 5.0,
+        max_retries: int = 60,
+        slow_after: int = 3,
+        slow_gap: float = 0.5,
+        follow_redirects: int = 3,
     ):
         """log: optional callable(level, target, message). Level 1 = progress,
-        level 2 = every request."""
+        level 2 = every request. time_limit: seconds after which a scan stops
+        sending requests and reports what it has.
+
+        retries: a site request that fails in a way that is often momentary
+        (dropped TLS handshake, timeout, reset, 429/502/503/504) is tried once
+        more after retry_delay seconds (or the site's Retry-After, if that is
+        no more than max_retry_wait). At most max_retries per scan, and retries
+        stop once five in a row fail again.
+
+        slow_after: after this many momentary failures in a row the site is
+        probably throttling bursts, so the rest of the scan sends one request
+        at a time, slow_gap seconds apart. 0 turns this off.
+
+        follow_redirects: when the homepage redirects to another host (a
+        renamed domain, or adding/removing "www."), scan that host instead,
+        following at most this many hops. The result records the move. 0 = off."""
         self.http = http or Http()
         self.log = log
         self.threads = threads
@@ -341,6 +419,15 @@ class Scanner:
         self.schemes = schemes
         self.time_limit = time_limit
         self.provider_pool = provider_pool
+        self.request_pool = request_pool
+        self.retries = retries
+        self.retry_delay = retry_delay
+        self.max_retry_wait = max_retry_wait
+        self.max_retries = max_retries
+        self.slow_after = slow_after
+        self.slow_gap = slow_gap
+        self.follow_redirects = follow_redirects
+        self.sleep = time.sleep  # replaceable in tests
 
     # ---- public
 
@@ -361,7 +448,13 @@ class Scanner:
         self._lock = threading.Lock()
         self._capped = False
         self._missed = 0
+        self._sent = 0  # requests made, counting a retried one once
         self._provider_timeouts = 0
+        self._streak = 0  # momentary failures in a row, across threads
+        self._retry_misses = 0  # retries in a row that failed again
+        self._slow = False
+        self._gate = threading.Lock()  # held around each request once the scan slows down
+        self._last_sent = 0.0
         self._host = host
         self._harvest_fs: dict[str, str] = {}  # server path -> page that printed it
         self._harvest_web: dict[str, str] = {}  # site path -> page that linked it
@@ -380,11 +473,17 @@ class Scanner:
         if self.reputation is not None and self.reputation.enabled:
             self._phase("Reputation", self._check_reputation, host)
 
-        base = self._phase("Site connection", self._pick_base, host)
-        if explicit and not has_scheme and base is not None:
-            explicit = base.split("://", 1)[0] + "://" + explicit.split("://", 1)[1]
+        self._submitted_base = None
+        base = self._phase("Site connection", self._connect, host)
+        if explicit and not has_scheme and self._submitted_base is not None:
+            # The typed path belongs to the typed host, even if its homepage moved.
+            explicit = self._submitted_base.split("://", 1)[0] + "://" + explicit.split("://", 1)[1]
             self._log(1, f"phase: direct URL check: {explicit}")
             self._phase("Submitted URL", self._check_shell_url, explicit)
+        if res.redirected_to:
+            host = self._host
+            if res.redirect_offsite and self.reputation is not None and self.reputation.enabled:
+                self._phase("Reputation (redirect destination)", self._check_reputation, host)
         if base is None:
             if not self._res.incomplete:
                 res.coverage["Site connection"] = "unavailable"
@@ -418,9 +517,6 @@ class Scanner:
         else:
             self._log(1, "phase: directory-listing crawl skipped (--no-crawl)")
 
-        if self.reputation is not None and getattr(self.reputation, "address_sources", False):
-            self._phase("Archive lookups", self._check_address_sources, base, host)
-
         if self.iocs:
             self._phase("Related indicators", self._check_iocs, base)
             self._phase("Public error logs", self._check_error_logs, base)
@@ -434,6 +530,11 @@ class Scanner:
 
         if self.integrity is not None:
             self._phase("WordPress checksums", self._check_integrity, base)
+
+        # Last of the outside checks: these services can be slow, and the
+        # scan's time limit should never cost the checks above.
+        if self.reputation is not None and getattr(self.reputation, "address_sources", False):
+            self._phase("Archive lookups", self._check_address_sources, base, host)
 
         self._phase("Site-linked addresses", self._check_harvest, base)
 
@@ -451,7 +552,7 @@ class Scanner:
             self._res.coverage[name] = "skipped"
             return None
         missed = self._missed
-        requests = self._res.requests
+        sent = self._sent
         timeouts = self._provider_timeouts
         result = check(*args)
         if self._res.incomplete and self._res.incomplete.startswith("time limit"):
@@ -459,7 +560,7 @@ class Scanner:
         elif self._capped:
             status = "partial"
         elif self._missed > missed:
-            status = "unavailable" if self._missed - missed == self._res.requests - requests else "partial"
+            status = "unavailable" if self._missed - missed == self._sent - sent else "partial"
         elif self._provider_timeouts > timeouts:
             status = "timed out"
         else:
@@ -473,27 +574,28 @@ class Scanner:
 
     def _get(self, url: str, ua: str = BROWSER_UA, referer: str | None = None,
              *, target_request: bool = True) -> Response | None:
-        with self._lock:
-            if self._res.requests >= self.max_requests:
-                first = not self._capped
-                self._capped = True
-                if first:
-                    self._res.incomplete = f"request cap ({self.max_requests}) reached"
-                    self._log(1, f"request cap ({self.max_requests}) reached; remaining checks skipped")
-                return None
-            left = self._remaining()
-            if left is not None and left <= 0:
-                self._time_up(locked=True)
-                return None
-            self._res.requests += 1
-        t0 = time.monotonic()
-        args = (url, ua, referer) if referer else (url, ua)
-        kwargs = {"timeout": left} if left is not None and isinstance(self.http, Http) else {}
-        r = self.http.get(*args, **kwargs)
-        if self._deadline is not None and self._remaining() <= 0:
-            self._time_up()
+        """One logical request: sent, and sent once more if it failed in a way
+        that is often momentary. Only the final answer counts as a failure."""
+        r = self._send(url, ua, referer)
+        if r is None:
+            return None
         failure = _request_failure(r)
+        wait = self._retry_wait(r) if failure and target_request else None
+        if wait is not None:
+            self._log(2, f"  {failure.replace('_', ' ')}; trying {url} again in {wait:g}s")
+            self.sleep(wait)
+            again = self._send(url, ua, referer, retry=True)
+            if again is not None:
+                r, failure = again, _request_failure(again)
+                with self._lock:
+                    self._res.retried += 1
+                    if failure:
+                        self._retry_misses += 1
+                    else:
+                        self._res.recovered += 1
+                        self._retry_misses = 0
         with self._lock:
+            self._sent += 1
             if target_request:
                 self._res.target_requests += 1
             if failure:
@@ -503,16 +605,100 @@ class Scanner:
                     failures[failure] = failures.get(failure, 0) + 1
         if r.body:
             self._harvest(url, r)
+        return r
+
+    def _retry_wait(self, r: Response) -> float | None:
+        """Seconds to wait before a second try, or None when it is not worth one."""
+        if not self.retries or not _retryable(r):
+            return None
+        wait = self.retry_delay
+        if r.retry_after is not None:
+            if r.retry_after > self.max_retry_wait:
+                return None  # the site asked for a longer pause than a scan can give
+            wait = max(wait, r.retry_after)
+        with self._lock:
+            if (self._capped or self._res.retried >= self.max_retries or self._retry_misses >= 5
+                    or self._res.requests >= self.max_requests):
+                return None
+        left = self._remaining()
+        if left is not None and left < wait + 2:
+            return None
+        return wait
+
+    def _send(self, url: str, ua: str, referer: str | None, *, retry: bool = False) -> Response | None:
+        """One HTTP attempt within the scan's request cap and time limit."""
+        with self._lock:
+            if self._capped:
+                return None
+            if self._res.requests >= self.max_requests:
+                self._capped = True
+                self._res.incomplete = f"request cap ({self.max_requests}) reached"
+                self._log(1, f"request cap ({self.max_requests}) reached; remaining checks skipped")
+                return None
+            left = self._remaining()
+            if left is not None and left <= 0:
+                self._time_up(locked=True)
+                return None
+            self._res.requests += 1
+        if self._slow:
+            # One request at a time, spaced out, so a site that drops bursts can answer.
+            with self._gate:
+                gap = self._last_sent + self.slow_gap - time.monotonic()
+                left = self._remaining()
+                if gap > 0:
+                    self.sleep(gap if left is None else max(0.0, min(gap, left)))
+                t0 = time.monotonic()
+                r = self._fetch(url, ua, referer)
+                self._last_sent = time.monotonic()
+        else:
+            t0 = time.monotonic()
+            r = self._fetch(url, ua, referer)
+        if r is None:
+            return None
+        if self._deadline is not None and self._remaining() <= 0:
+            self._time_up()
+        slowed = False
+        with self._lock:
+            self._streak = self._streak + 1 if _retryable(r) else 0
+            if self.slow_after and not self._slow and self._streak >= self.slow_after:
+                self._slow = slowed = self._res.slowed_down = True
         if self.log:
             ms = (time.monotonic() - t0) * 1000
             who = " [as Googlebot]" if ua == fp.CLOAK_UA else ""
             if referer:
                 who += f" [Referer: {referer}]"
+            if retry:
+                who += " [second try]"
             if r.status:
                 moved = f" -> {r.url}" if r.url != url else (f" -> Location {r.location}" if r.location else "")
                 self._log(2, f"GET {url}{who} -> {r.status} ({len(r.body):,} B, {ms:.0f} ms){moved}")
             else:
                 self._log(2, f"GET {url}{who} -> failed: {r.error} ({ms:.0f} ms)")
+        if slowed:
+            self._log(1, f"site dropped {self.slow_after} requests in a row; "
+                         f"slowing to one request at a time, {self.slow_gap:g}s apart")
+        return r
+
+    def _fetch(self, url: str, ua: str, referer: str | None) -> Response | None:
+        args = (url, ua, referer) if referer else (url, ua)
+        left = self._remaining()
+        if left is not None and left <= 0:
+            with self._lock:
+                self._res.requests -= 1
+            self._time_up()
+            return None
+        kwargs = {"timeout": left} if left is not None and isinstance(self.http, Http) else {}
+        if self.request_pool is None:
+            return self.http.get(*args, **kwargs)
+        r, = self.request_pool.run([functools.partial(self.http.get, *args, **kwargs)], self._deadline)
+        if r is None:
+            if self._deadline is not None and self._remaining() <= 0:
+                self._time_up()
+                return Response(url, 0, b"", "Request timed out")
+            with self._lock:
+                self._res.requests -= 1
+                self._capped = True
+                self._res.incomplete = self._res.incomplete or "request workers busy"
         return r
 
     def _remaining(self) -> float | None:
@@ -566,9 +752,55 @@ class Scanner:
             self._seen.add(url)
             return True
 
-    def _pick_base(self, host: str) -> str | None:
+    def _connect(self, host: str) -> str | None:
+        """Find the base URL. When the homepage sends visitors to another host
+        (a renamed domain, or adding/removing "www."), follow it and scan that
+        host: checking the old name would only ever see redirects."""
+        base = self._pick_base(host)
+        self._submitted_base = base
+        if base is None or not self.follow_redirects:
+            return base
+        submitted, seen = host, {host}
+        for _ in range(self.follow_redirects):
+            home = self._home
+            if not (300 <= home.status < 400 and home.location):
+                break
+            parts = urllib.parse.urlsplit(home.location)
+            try:
+                port = parts.port
+            except ValueError:
+                break
+            if parts.scheme not in ("http", "https") or not parts.hostname or _is_ip(parts.hostname):
+                break  # only follow to another domain name, never to a bare address
+            new_host = parts.hostname.lower() + (f":{port}" if port else "")
+            if new_host in seen:
+                self._log(1, f"homepage redirect loops back to {new_host}; staying on {host}")
+                break
+            seen.add(new_host)
+            self._log(1, f"homepage redirects to {home.location}; following it to scan the site visitors reach")
+            kept_home, kept_error = self._home, self._res.error
+            schemes = (parts.scheme,) + tuple(s for s in self.schemes if s != parts.scheme)
+            new_base = self._pick_base(new_host, schemes)
+            if new_base is None:
+                self._log(1, f"{new_host} did not answer ({self._res.error}); scanning {host} instead")
+                self._home, self._res.error = kept_home, kept_error
+                break
+            self._res.redirect_chain.append(home.location)
+            base, host = new_base, new_host
+        if host != submitted:
+            self._host = host
+            self._res.redirected_to = host
+            self._res.redirect_offsite = _site_name(host) != _site_name(submitted)
+            if self._res.redirect_offsite:
+                self._log(1, f"NOTE: {submitted} sends visitors to a different domain, {host}. "
+                             f"Results below are for {host}, not {submitted}")
+            else:
+                self._log(1, f"{submitted} redirects to {host}; scanning {host}")
+        return base
+
+    def _pick_base(self, host: str, schemes: tuple[str, ...] | None = None) -> str | None:
         errors = []
-        for scheme in self.schemes:
+        for scheme in schemes or self.schemes:
             base = f"{scheme}://{host}/"
             self._log(1, f"trying {base}")
             r = self._get(base)

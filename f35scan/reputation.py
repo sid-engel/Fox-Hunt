@@ -20,6 +20,7 @@ The Wayback lookup needs no key; F35SCAN_WAYBACK=0 switches it off.
 
 from __future__ import annotations
 
+import copy
 import json
 import socket
 import threading
@@ -159,6 +160,15 @@ class Reputation:
         self._gsb: dict[str, list[str]] = {}
         self.notes: list[str] = []
 
+    def fork(self) -> "Reputation":
+        """A copy for one scan: shares the urlscan sweep and the VirusTotal rate
+        limit, but keeps its own Safe Browsing answers. Used by the web service,
+        which runs the sweep on a timer and looks domains up one at a time."""
+        new = copy.copy(self)
+        new._gsb = {}
+        new.notes = []
+        return new
+
     @property
     def enabled(self) -> bool:
         return bool(self.use_urlscan or self.gsb_key or self.vt_key or self.use_wayback
@@ -186,13 +196,29 @@ class Reputation:
             self.notes.append(f"OpenPhish feed unavailable (HTTP {status or 'timeout'})")
             self.log(1, f"openphish: feed unavailable (HTTP {status or 'timeout'})")
             return
-        self._phish = {}
+        phish: dict[str, list[str]] = {}
         for line in text.splitlines():
             line = line.strip()
             host = urllib.parse.urlsplit(line).hostname if line.startswith("http") else None
             if host:
-                self._phish.setdefault(_bare(host), []).append(line)
+                phish.setdefault(_bare(host), []).append(line)
+        self._phish = phish  # swapped in whole: scans running meanwhile see the old or the new list
         self.log(1, f"openphish: {sum(map(len, self._phish.values()))} phishing URLs on {len(self._phish)} host(s)")
+
+    def lookup(self, host: str) -> None:
+        """Per-domain batch step: Safe Browsing for this one host."""
+        if self.gsb_key:
+            self._gsb_lookup([_bare(host)])
+
+    def refresh_urlscan(self) -> None:
+        """Re-run the global urlscan sweep; swap the result in only when it
+        succeeded, so scans running meanwhile never see a half-filled table."""
+        tmp = copy.copy(self)
+        tmp._f35_seen, tmp.notes = {}, []
+        tmp._urlscan_sweep()
+        if not tmp.notes:
+            self._f35_seen = tmp._f35_seen
+        self.notes = tmp.notes
 
     def _urlscan_sweep(self) -> None:
         q = urllib.parse.quote('page.title:"F35 Manager"')

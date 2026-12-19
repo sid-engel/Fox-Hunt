@@ -49,6 +49,16 @@ def env_on(name: str) -> bool:
 
 COLOURS = {"infected": "\033[1;31m", "compromised": "\033[31m", "suspicious": "\033[1;33m", "clean": "\033[32m", "error": "\033[2m"}
 RESET = "\033[0m"
+BOLD = "\033[1;33m"
+
+# What each kind of failed site request usually means, in plain words.
+FAILURE_REASONS = {
+    "tls": "HTTPS handshakes dropped (often a firewall or host limiting rapid automated requests)",
+    "timeout": "timed out (site slow or overloaded)",
+    "connection": "connections refused or reset",
+    "rate_limited": "rate-limited, HTTP 429 (the site or its proxy asked us to slow down)",
+    "service_unavailable": "server or gateway errors, HTTP 502/503/504 (site busy or down)",
+}
 
 
 def _targets(args) -> list[str]:
@@ -248,8 +258,20 @@ def _print(r, out, colour: bool, quiet: bool) -> None:
         tag = f"{COLOURS[r.verdict]}{tag}{RESET}"
     extra = f"  ({r.error})" if r.verdict == "error" and r.error else ""
     print(f"[{tag}] {r.target}  [{r.requests} requests]{extra}", file=out)
+    if r.redirected_to and r.redirect_offsite:
+        moved = f"!! NOT THE SITE YOU ENTERED: {r.target} sends visitors to {r.redirected_to}. " \
+                f"These results are for {r.redirected_to}."
+        print(f"    {BOLD}{moved}{RESET}" if colour else f"    {moved}", file=out)
+    elif r.redirected_to:
+        print(f"    redirects to {r.redirected_to}; scanned that", file=out)
     if r.failed_requests:
-        print(f"    {r.failed_requests} of {r.target_requests} site requests failed", file=out)
+        reasons = ", ".join(f"{n} {FAILURE_REASONS.get(k, k)}" for k, n in r.request_failures.items())
+        print(f"    {r.failed_requests} of {r.target_requests} site requests failed: {reasons}", file=out)
+    if r.retried:
+        print(f"    {r.retried} requests failed once and were tried again; "
+              f"{r.recovered} worked on the second try", file=out)
+    if r.slowed_down:
+        print("    the site kept dropping requests, so the scan slowed to one request at a time", file=out)
     if r.partial:
         gaps = [f"{name}: {status}" for name, status in r.coverage.items() if status != "completed"]
         if r.incomplete:

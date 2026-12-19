@@ -39,7 +39,7 @@ class CoverageTests(TestCase):
         rep = Reputation(wayback=True, commoncrawl=True)
         rep.archived_urls = lambda _: None
         rep.commoncrawl_urls = lambda _: None
-        result = Scanner(http=ProbeSite(), reputation=rep, threads=1,
+        result = Scanner(http=ProbeSite(), reputation=rep, threads=1, retries=False,
                          crawl=False, iocs=False, spam_checks=False).scan("example.test")
         self.assertEqual(result.verdict, "clean")
         self.assertEqual(result.coverage["Known file names"], "partial")
@@ -54,7 +54,8 @@ class CoverageTests(TestCase):
                     return Response(url, 0, b"", "Network is unreachable")
                 return super().get(url, *args)
 
-        result = Scanner(http=ProbeSite(), crawl=False, iocs=False, spam_checks=False).scan("example.test")
+        result = Scanner(http=ProbeSite(), retry_delay=0, slow_gap=0,
+                         crawl=False, iocs=False, spam_checks=False).scan("example.test")
         self.assertEqual(result.verdict, "clean")
         self.assertEqual(result.coverage["Known file names"], "unavailable")
         self.assertTrue(result.assessment_incomplete)
