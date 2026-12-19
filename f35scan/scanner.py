@@ -146,7 +146,7 @@ class Http:
     def __init__(self, timeout: float = 10.0, verify_tls: bool = True, connect_handlers=None):
         """connect_handlers: optional callable(ssl_context) -> list of urllib
         handlers that open connections, used in place of the default HTTPS
-        handler. A hosted service passes one that refuses non-public addresses."""
+        handler, e.g. to add a proxy or extra connection checks."""
         self.timeout = timeout
         ctx = ssl.create_default_context()
         if not verify_tls:

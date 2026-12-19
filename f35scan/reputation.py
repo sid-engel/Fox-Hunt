@@ -162,8 +162,8 @@ class Reputation:
 
     def fork(self) -> "Reputation":
         """A copy for one scan: shares the urlscan sweep and the VirusTotal rate
-        limit, but keeps its own Safe Browsing answers. Used by the web service,
-        which runs the sweep on a timer and looks domains up one at a time."""
+        limit, but keeps its own Safe Browsing answers, so one Reputation can
+        serve many scans that look domains up one at a time."""
         new = copy.copy(self)
         new._gsb = {}
         new.notes = []
